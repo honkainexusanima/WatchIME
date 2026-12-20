@@ -132,16 +132,24 @@ public class ImeService extends InputMethodService implements ImeView.Host {
     }
 
     public void openSettings() {
-        Intent i = new Intent(this, SettingsActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        startActivity(i);
+        try {
+            Intent i = new Intent(this, SettingsActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开设置：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     public void openLangMenu() {
-        Intent i = new Intent(this, SettingsActivity.class);
-        i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        i.putExtra("focus", "lang");
-        startActivity(i);
+        try {
+            Intent i = new Intent(this, SettingsActivity.class);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            i.putExtra("focus", "lang");
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开设置：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
     }
 
     public void toast(String s) {

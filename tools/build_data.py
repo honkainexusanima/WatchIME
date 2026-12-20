@@ -241,8 +241,8 @@ with open('/tmp/emoji-test.txt', encoding='utf-8') as f:
             gi = GROUP_MAP.get(group, -1)
             if gi < 0:
                 continue
-            name = line.split('#', 1)[1].split(' E')[0].strip()
-            name = re.sub(r'^\S+\s+', '', name)  # 去掉开头的 emoji 字符
+            mm = re.match(r'.*?#\s*\S+\s+E[\d.]+\s+(.*)$', line)
+            name = mm.group(1).strip() if mm else ''
             kws = zh_kw.get(em, '')
             tts = zh.get(em, '')
             kw = ' '.join(x for x in [tts, kws] if x)
@@ -250,6 +250,10 @@ with open('/tmp/emoji-test.txt', encoding='utf-8') as f:
             pyk = ''.join(''.join(lazy_pinyin(ch)) for ch in kw if CJK(ch))
             if pyk:
                 kw = kw + ' ' + pyk
+            gkw = {0: '表情 笑脸 情绪', 1: '人物 手势 人', 2: '动物 植物',
+                   3: '食物 饮料 吃', 4: '出行 地点 交通', 5: '活动 运动 游戏',
+                   6: '物品 物件', 7: '符号 标志 标记', 8: ('国旗 国家 旗帜 旗' if name.startswith('flag:') else '旗帜 旗')}.get(gi, '')
+            kw = (kw + ' ' + gkw + ' ' + name).strip().lower()
             emoji_rows.append((em, gi, kw, name))
 with open(os.path.join(ASSETS, 'emoji.txt'), 'w', encoding='utf-8') as f:
     for em, gi, kw, name in emoji_rows:

@@ -57,6 +57,7 @@ public class ImeView extends View {
     private LangPack pack = LangPack.builtin("zh");
 
     private float dens = 1f;
+    private float rawDens = 1f;
     private int W, H;
     private float topH, candH, rowH;
     private float bodyTop, bodyH;
@@ -85,6 +86,7 @@ public class ImeView extends View {
     private final ArrayList<Integer> clipSel = new ArrayList<Integer>();
 
     private Key pressed;
+    private Zone pressedZone;
     private int pressedCand = -1;
     private boolean longFired = false;
     private float downX, downY;
@@ -110,6 +112,7 @@ public class ImeView extends View {
         ctx = c;
         dens = c.getResources().getDisplayMetrics().density;
         if (dens <= 0) dens = 1f;
+        rawDens = dens;
         dict = Dict.get(c);
         emoji = EmojiStore.get(c);
         setClickable(true);
@@ -161,6 +164,11 @@ public class ImeView extends View {
     @Override
     protected void onMeasure(int wSpec, int hSpec) {
         int w = MeasureSpec.getSize(wSpec);
+        if (w > 0) {
+            float fit = w / 240f;
+            dens = Math.min(rawDens, fit);
+            if (dens < 0.75f) dens = 0.75f;
+        }
         int avail = MeasureSpec.getSize(hSpec);
         if (avail <= 0) avail = (int) dp(320);
         float scale = Prefs.scale(ctx);
@@ -775,6 +783,21 @@ public class ImeView extends View {
                         invalidate();
                         return true;
                     }
+                } else if (screen == S_SYM) {
+                    final Zone z = zoneAt(x, y);
+                    if (z != null && "symitem".equals(z.act) && z.arg.length() == 1) {
+                        final ArrayList<String> opts = variants(z.arg);
+                        if (opts.size() > 1) {
+                            pressedZone = z;
+                            scheduleLong(new Runnable() {
+                                public void run() {
+                                    longFired = true;
+                                    showPopupAt(z.r, opts);
+                                }
+                            });
+                            return true;
+                        }
+                    }
                 }
                 Zone topz = zoneAt(x, y);
                 if (topz != null && "top".equals(topz.act) && "lang".equals(topz.arg)) {
@@ -827,6 +850,13 @@ public class ImeView extends View {
                     commitVariant(s);
                     return true;
                 }
+                if (pressedZone != null) {
+                    Zone z = pressedZone;
+                    pressedZone = null;
+                    if (!longFired) clickZone(z);
+                    invalidate();
+                    return true;
+                }
                 if (pressed != null) {
                     boolean skip = longFired && "back".equals(pressed.act);
                     if (!skip && pressed.x <= x && x <= pressed.x + pressed.w
@@ -850,6 +880,7 @@ public class ImeView extends View {
             case MotionEvent.ACTION_CANCEL:
                 cancelLong();
                 pressed = null;
+                pressedZone = null;
                 pressedCand = -1;
                 popupActive = false;
                 invalidate();
@@ -1026,19 +1057,23 @@ public class ImeView extends View {
     }
 
     private void showPopup(Key k, ArrayList<String> opts) {
+        showPopupAt(new RectF(k.x, k.y, k.x + k.w, k.y + k.h), opts);
+    }
+
+    private void showPopupAt(RectF anchor, ArrayList<String> opts) {
         popupOpts.clear();
         popupOpts.addAll(opts);
         popupSel = 0;
         popupCell = dp(30);
         float w = Math.min(W - dp(6), popupCell * popupOpts.size());
         popupCell = w / popupOpts.size();
-        float cx = k.x + k.w / 2;
+        float cx = anchor.centerX();
         float left = cx - w / 2;
         if (left < dp(3)) left = dp(3);
         if (left + w > W - dp(3)) left = W - dp(3) - w;
         float h = dp(36);
-        float top = k.y - h - dp(4);
-        if (top < bodyTop) top = k.y + k.h + dp(4);
+        float top = anchor.top - h - dp(4);
+        if (top < bodyTop) top = anchor.bottom + dp(4);
         popupRect.set(left, top, left + w, top + h);
         popupActive = true;
         invalidate();
@@ -1061,6 +1096,10 @@ public class ImeView extends View {
             return;
         }
         if (s.length() == 1 && s.charAt(0) >= 'a' && s.charAt(0) <= 'z') {
+            typeChar(s);
+            return;
+        }
+        if (s.length() == 1 && Character.isLetter(s.charAt(0)) && "en".equals(pack.id)) {
             typeChar(s);
             return;
         }
