@@ -1,0 +1,12 @@
+{
+ "name": "琥珀",
+ "bg1": "#F02A1E10",
+ "bg2": "#F0150D05",
+ "key": "#30FFFFFF",
+ "keyPressed": "#66FFC06A",
+ "text": "#FFFFF6E8",
+ "sub": "#99E8CFA8",
+ "accent": "#FFC06A",
+ "stroke": "#1AFFFFFF",
+ "radius": 7
+}

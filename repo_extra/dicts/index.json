@@ -1,0 +1,22 @@
+{
+ "items": [
+  {
+   "name": "成语词库",
+   "file": "chengyu.txt",
+   "size": 311043,
+   "sha256": "dfe63cf726b8c940d8bcd9dda848285853ac0e7f56166b7cc2bcafeab1a20abd"
+  },
+  {
+   "name": "网络热词",
+   "file": "network.txt",
+   "size": 2821,
+   "sha256": "479d9b342e8a838d040fae26aa15c6e9ea2498e469e8adb556adb7ef91d7d616"
+  },
+  {
+   "name": "人名地名",
+   "file": "names.txt",
+   "size": 72007,
+   "sha256": "8533174285156d9760bce6eb5746fb4e6a4900671d8f3b653eeaac53f86a0d81"
+  }
+ ]
+}

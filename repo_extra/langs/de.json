@@ -1,0 +1,23 @@
+{
+ "id": "de",
+ "name": "Deutsch",
+ "rows": [
+  "qwertzuiop",
+  "asdfghjkl",
+  "yxcvbnm"
+ ],
+ "shift": [
+  "QWERTZUIOP",
+  "ASDFGHJKL",
+  "YXCVBNM"
+ ],
+ "accents": {
+  "a": "áàâãä",
+  "e": "éèêë",
+  "i": "íìîï",
+  "o": "óòôõö",
+  "u": "úùûü",
+  "c": "ç",
+  "n": "ñ"
+ }
+}

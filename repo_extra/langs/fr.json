@@ -1,0 +1,23 @@
+{
+ "id": "fr",
+ "name": "Français",
+ "rows": [
+  "azertyuiop",
+  "qsdfghjklm",
+  "wxcvbn"
+ ],
+ "shift": [
+  "AZERTYUIOP",
+  "QSDFGHJKLM",
+  "WXCVBN"
+ ],
+ "accents": {
+  "a": "áàâãä",
+  "e": "éèêë",
+  "i": "íìîï",
+  "o": "óòôõö",
+  "u": "úùûü",
+  "c": "ç",
+  "n": "ñ"
+ }
+}

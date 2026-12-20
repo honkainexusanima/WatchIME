@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "name": "日本語かな",
+   "file": "ja.json",
+   "size": 298,
+   "sha256": "6735c9b2bf3d53035a269d1dfaaf0db4ab71b59139eeae0b9775a44907ef4734"
+  },
+  {
+   "name": "Русский",
+   "file": "ru.json",
+   "size": 239,
+   "sha256": "945399f23d3936b20b3abe61f8a4783fd30eb079ab8763aca19fef46be2ed0ad"
+  },
+  {
+   "name": "Français",
+   "file": "fr.json",
+   "size": 296,
+   "sha256": "4bcaefeb378a4591e6643676d5aede09c85bd4a1acd80fb65788eef71bccf848"
+  },
+  {
+   "name": "Deutsch",
+   "file": "de.json",
+   "size": 294,
+   "sha256": "86cea435ef905dbb95e4c1584cd1287a2dfcc6d16afd48a845b39533b7f51aba"
+  },
+  {
+   "name": "Español",
+   "file": "es.json",
+   "size": 299,
+   "sha256": "239dd6cb5bca728786a508cd61d35630d8595e3ad47ed09fd01b4a5eaf32edc2"
+  },
+  {
+   "name": "Português",
+   "file": "pt.json",
+   "size": 301,
+   "sha256": "f9cf6f8aed0a762792d42112b27e48ffc808fcd49b7b0f619fc6ab70790232a8"
+  }
+ ]
+}

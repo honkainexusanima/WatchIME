@@ -1,0 +1,1546 @@
+package com.wanyu.ime;
+
+import android.content.Context;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.LinearGradient;
+import android.graphics.Paint;
+import android.graphics.RectF;
+import android.graphics.Shader;
+import android.graphics.Typeface;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.Vibrator;
+import android.util.AttributeSet;
+import android.view.MotionEvent;
+import android.view.View;
+
+import java.io.BufferedReader;
+import java.io.InputStreamReader;
+import java.util.ArrayList;
+import java.util.HashMap;
+
+/** 输入法主视图：26 键拼音 / 英文 / 符号 / 表情 / 剪贴板 / 候选全屏，纯 Canvas 绘制。 */
+public class ImeView extends View {
+
+    public interface Host {
+        void commit(String s);
+        void del();
+        void enter();
+        void hide();
+        void openSettings();
+        void openLangMenu();
+        void toast(String s);
+        String clipboard();
+    }
+
+    private static final int S_KEYS = 0;
+    private static final int S_SYM = 1;
+    private static final int S_EMOJI = 2;
+    private static final int S_CLIP = 3;
+    private static final int S_CAND = 4;
+
+    private static final String[] SYM_CATS = {"常用", "标点", "数学", "符号", "单位", "数字"};
+
+    private Host host;
+    private final Context ctx;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final RectF tmp = new RectF();
+
+    private Dict dict;
+    private EmojiStore emoji;
+    private ThemeStore.Theme th = new ThemeStore.Theme();
+    private Typeface tf = Typeface.DEFAULT;
+    private Typeface tfBold = Typeface.DEFAULT_BOLD;
+    private Shader bgShader;
+    private LangPack pack = LangPack.builtin("zh");
+
+    private float dens = 1f;
+    private int W, H;
+    private float topH, candH, rowH;
+    private float bodyTop, bodyH;
+
+    private final ArrayList<Key> keys = new ArrayList<Key>();
+    private final ArrayList<Zone> zones = new ArrayList<Zone>();
+    private final ArrayList<String> cands = new ArrayList<String>();
+    private final ArrayList<RectF> candRects = new ArrayList<RectF>();
+
+    private int screen = S_KEYS;
+    private final StringBuilder buf = new StringBuilder();
+    private boolean assocMode = false;
+    private String prevWord = "";
+    private boolean shift = false;
+    private boolean caps = false;
+    private boolean emojiSearch = false;
+
+    private int symCat = 0;
+    private int symPage = 0;
+    private int emojiCat = 0;
+    private int emojiPage = 0;
+    private int clipPage = 0;
+    private int candPage = 0;
+
+    private final ArrayList<ClipStore.Item> clipItems = new ArrayList<ClipStore.Item>();
+    private final ArrayList<Integer> clipSel = new ArrayList<Integer>();
+
+    private Key pressed;
+    private int pressedCand = -1;
+    private boolean longFired = false;
+    private float downX, downY;
+
+    private boolean popupActive = false;
+    private final ArrayList<String> popupOpts = new ArrayList<String>();
+    private int popupSel = 0;
+    private final RectF popupRect = new RectF();
+    private float popupCell;
+
+    private Runnable pendingLong;
+    private Runnable repeatDel;
+
+    private String[] enWords = new String[0];
+    private boolean readyTick = false;
+
+    public ImeView(Context c) {
+        this(c, null);
+    }
+
+    public ImeView(Context c, AttributeSet attrs) {
+        super(c, attrs);
+        ctx = c;
+        dens = c.getResources().getDisplayMetrics().density;
+        if (dens <= 0) dens = 1f;
+        dict = Dict.get(c);
+        emoji = EmojiStore.get(c);
+        setClickable(true);
+        setFocusable(true);
+        loadEn();
+        reload();
+    }
+
+    public void setHost(Host h) {
+        host = h;
+    }
+
+    public void reload() {
+        th = ThemeStore.load(ctx, Prefs.theme(ctx));
+        tf = FontStore.typeface(ctx);
+        tfBold = Typeface.create(tf, Typeface.BOLD);
+        bgShader = null;
+        pack = LangPack.get(ctx, Prefs.lang(ctx));
+        requestLayout();
+        invalidate();
+    }
+
+    private void loadEn() {
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("en.txt"), "UTF-8"));
+            ArrayList<String> l = new ArrayList<String>();
+            String s;
+            while ((s = br.readLine()) != null) {
+                s = s.trim();
+                if (s.length() > 0) l.add(s);
+            }
+            br.close();
+            enWords = l.toArray(new String[0]);
+        } catch (Exception e) {
+            enWords = new String[0];
+        }
+    }
+
+    private float dp(float v) {
+        return v * dens;
+    }
+
+    private void reloadClip() {
+        clipItems.clear();
+        clipItems.addAll(ClipStore.load(ctx));
+        clipSel.clear();
+    }
+
+    @Override
+    protected void onMeasure(int wSpec, int hSpec) {
+        int w = MeasureSpec.getSize(wSpec);
+        int avail = MeasureSpec.getSize(hSpec);
+        if (avail <= 0) avail = (int) dp(320);
+        float scale = Prefs.scale(ctx);
+        if (scale < 0.7f) scale = 0.7f;
+        if (scale > 1.35f) scale = 1.35f;
+        float rf = 1f;
+        int rs = Prefs.rowSize(ctx);
+        if (rs == 0) rf = 0.88f;
+        if (rs == 2) rf = 1.1f;
+        topH = dp(23);
+        candH = dp(29);
+        rowH = dp(30) * scale * rf;
+        float want = topH + candH + rowH * 4 + dp(2);
+        float max = avail < 400 * dens ? avail * 0.68f : avail;
+        if (want > max) {
+            rowH = (max - topH - candH - dp(2)) / 4f;
+            if (rowH < dp(20)) rowH = dp(20);
+        }
+        setMeasuredDimension(w, (int) (topH + candH + rowH * 4 + dp(2)));
+    }
+
+    @Override
+    protected void onSizeChanged(int w, int h, int ow, int oh) {
+        W = w;
+        H = h;
+        bodyTop = topH + candH;
+        bodyH = H - bodyTop;
+        bgShader = null;
+        layoutPanel();
+    }
+
+    public void onStartEditor() {
+        reload();
+        reloadClip();
+        screen = S_KEYS;
+        emojiSearch = false;
+        buf.setLength(0);
+        assocMode = false;
+        prevWord = "";
+        shift = false;
+        refreshCands();
+        layoutPanel();
+        invalidate();
+    }
+
+    // ---------------- 布局 ----------------
+
+    private static final class Key {
+        String label;
+        String act;
+        String arg;
+        float x, y, w, h;
+        boolean special;
+
+        Key(String label, String act, String arg, float x, float y, float w, float h, boolean special) {
+            this.label = label;
+            this.act = act;
+            this.arg = arg;
+            this.x = x;
+            this.y = y;
+            this.w = w;
+            this.h = h;
+            this.special = special;
+        }
+    }
+
+    private static final class Zone {
+        String act;
+        String arg;
+        RectF r;
+
+        Zone(String a, String b, float x, float y, float w, float h) {
+            act = a;
+            arg = b;
+            r = new RectF(x, y, x + w, y + h);
+        }
+    }
+
+    private void addZone(String act, String arg, float x, float y, float w, float h) {
+        zones.add(new Zone(act, arg, x, y, w, h));
+    }
+
+    private void layoutPanel() {
+        zones.clear();
+        keys.clear();
+        candRects.clear();
+        if (W == 0 || H == 0) return;
+
+        // 顶栏 6 个按钮
+        float bw = W / 6f;
+        addZone("top", "hide", 0, 0, bw, topH);
+        addZone("top", "lang", bw, 0, bw, topH);
+        addZone("top", "sym", bw * 2, 0, bw, topH);
+        addZone("top", "emoji", bw * 3, 0, bw, topH);
+        addZone("top", "clip", bw * 4, 0, bw, topH);
+        addZone("top", "settings", bw * 5, 0, bw, topH);
+        addZone("cand", "expand", W - dp(18), topH, dp(18), candH);
+
+        if (screen == S_KEYS) {
+            buildKeyLayout();
+        } else if (screen == S_SYM) {
+            buildSymLayout();
+        } else if (screen == S_EMOJI) {
+            buildEmojiLayout();
+        } else if (screen == S_CLIP) {
+            buildClipLayout();
+        } else if (screen == S_CAND) {
+            buildCandLayout();
+        }
+    }
+
+    private void buildKeyLayout() {
+        float x0 = dp(1);
+        float w = W - dp(2);
+        float y = bodyTop + dp(1);
+        float gap = dp(1);
+
+        String[] r1 = new String[]{"qwertyuiop"};
+        String[] r2 = new String[]{"asdfghjkl"};
+        if (!"zh".equals(pack.id) && !"en".equals(pack.id)) {
+            r1 = new String[]{pack.row(0, shift)};
+            r2 = new String[]{pack.row(1, shift)};
+        } else {
+            r1 = new String[]{pack.row(0, shift)};
+            r2 = new String[]{pack.row(1, shift)};
+        }
+
+        // 第一行
+        addRowKeys(r1[0], x0, y, w, rowH - gap, 0, 0, 0, 0, gap);
+        y += rowH;
+        // 第二行
+        addRowKeys(r2[0], x0, y, w, rowH - gap, 0, 0, 0, 0, gap);
+        y += rowH;
+        // 第三行：shift + 字母 + 退格
+        String r3 = pack.row(2, shift);
+        float sw = w * 0.13f;
+        keys.add(new Key("⇧", "shift", "", x0, y, sw, rowH - gap, true));
+        if (caps) keys.get(keys.size() - 1).label = "⇪";
+        addRowKeys(r3, x0 + sw + gap, y, w - sw * 2 - gap * 3, rowH - gap, 0, 0, 0, 0, gap);
+        keys.add(new Key("⌫", "back", "", x0 + w - sw, y, sw, rowH - gap, true));
+        y += rowH;
+
+        // 第四行
+        float bw1 = w * 0.16f, bw2 = w * 0.10f, bw3 = w * 0.12f;
+        float space = w - bw1 - bw2 * 2 - bw3 - gap * 6;
+        keys.add(new Key("?123", "panel", "sym", x0, y, bw1, rowH - gap, true));
+        keys.add(new Key(",", "char", ",", x0 + bw1 + gap, y, bw2, rowH - gap, false));
+        keys.add(new Key("空格", "space", "", x0 + bw1 + bw2 + gap * 2, y, space, rowH - gap, true));
+        keys.add(new Key(".", "char", ".", x0 + bw1 + bw2 + space + gap * 3, y, bw2, rowH - gap, false));
+        keys.add(new Key("↵", "enter", "", x0 + bw1 + bw2 * 2 + space + gap * 4, y, bw3, rowH - gap, true));
+    }
+
+    private void addRowKeys(String chars, float x, float y, float totalW, float h,
+                            float padL, float padR, float padT, float padB, float gap) {
+        int n = chars.length();
+        if (n == 0) return;
+        float cw = (totalW - gap * (n - 1)) / n;
+        for (int i = 0; i < n; i++) {
+            String ch = String.valueOf(chars.charAt(i));
+            keys.add(new Key(ch, "char", ch, x + i * (cw + gap), y, cw, h, false));
+        }
+    }
+
+    private void buildSymLayout() {
+        float tabH = dp(19);
+        float funcH = dp(24);
+        float y = bodyTop;
+        float tw = W / (float) SYM_CATS.length;
+        for (int i = 0; i < SYM_CATS.length; i++) {
+            addZone("symtab", String.valueOf(i), i * tw, y, tw, tabH);
+        }
+        y += tabH;
+        String[] set = SymbolData.SETS[symCat];
+        int per = 24;
+        int pages = Math.max(1, (set.length + per - 1) / per);
+        if (symPage >= pages) symPage = pages - 1;
+        int cols = 8, rows = 3;
+        float gw = W;
+        float gh = bodyH - tabH - funcH;
+        float cw = gw / cols, chh = gh / rows;
+        int base = symPage * per;
+        for (int i = 0; i < per; i++) {
+            int idx = base + i;
+            if (idx >= set.length) break;
+            int cx = i % cols, cy = i / cols;
+            addZone("symitem", set[idx], cx * cw, y + cy * chh, cw, chh);
+        }
+        float fy = H - funcH;
+        float fw = W / 6f;
+        addZone("sympage", "-1", 0, fy, fw, funcH);
+        addZone("sympage", "1", fw, fy, fw, funcH);
+        addZone("back", "", fw * 2, fy, fw, funcH);
+        addZone("space", "", fw * 3, fy, fw, funcH);
+        addZone("enter", "", fw * 4, fy, fw, funcH);
+        addZone("panel", "keys", fw * 5, fy, fw, funcH);
+    }
+
+    private void buildEmojiLayout() {
+        float tabH = dp(19);
+        float funcH = dp(24);
+        float y = bodyTop;
+        float tw = W / (float) EmojiStore.GROUPS.length;
+        for (int i = 0; i < EmojiStore.GROUPS.length; i++) {
+            addZone("emojitab", String.valueOf(i), i * tw, y, tw, tabH);
+        }
+        y += tabH;
+        ArrayList<Integer> list = emoji.byGroup(emojiCat);
+        int cols = 7, rows = 4, per = cols * rows;
+        int pages = Math.max(1, (list.size() + per - 1) / per);
+        if (emojiPage >= pages) emojiPage = pages - 1;
+        float cw = W / (float) cols;
+        float chh = (bodyH - tabH - funcH) / rows;
+        int base = emojiPage * per;
+        for (int i = 0; i < per; i++) {
+            int idx = base + i;
+            if (idx >= list.size()) break;
+            int cx = i % cols, cy = i / cols;
+            addZone("emojiitem", String.valueOf(list.get(idx)), cx * cw, y + cy * chh, cw, chh);
+        }
+        float fy = H - funcH;
+        float fw = W / 7f;
+        addZone("emojipage", "-1", 0, fy, fw, funcH);
+        addZone("emosearch", "", fw, fy, fw, funcH);
+        addZone("back", "", fw * 2, fy, fw, funcH);
+        addZone("space", "", fw * 3, fy, fw, funcH);
+        addZone("enter", "", fw * 4, fy, fw, funcH);
+        addZone("emojipage", "1", fw * 5, fy, fw, funcH);
+        addZone("panel", "keys", fw * 6, fy, fw, funcH);
+    }
+
+    private void buildClipLayout() {
+        float funcH = dp(25);
+        float listH = bodyH - funcH;
+        int rows = 3;
+        float rh = listH / rows;
+        int per = rows;
+        int pages = Math.max(1, (clipItems.size() + per - 1) / per);
+        if (clipPage >= pages) clipPage = pages - 1;
+        int base = clipPage * per;
+        for (int i = 0; i < per; i++) {
+            int idx = base + i;
+            if (idx >= clipItems.size()) break;
+            float y = bodyTop + i * rh;
+            addZone("clipcheck", String.valueOf(idx), 0, y, dp(22), rh);
+            addZone("cliprow", String.valueOf(idx), dp(22), y, W - dp(22), rh);
+        }
+        float fy = H - funcH;
+        float fw = W / 6f;
+        addZone("clippage", "-1", 0, fy, fw, funcH);
+        addZone("clippage", "1", fw, fy, fw, funcH);
+        addZone("clipact", "pin", fw * 2, fy, fw, funcH);
+        addZone("clipact", "del", fw * 3, fy, fw, funcH);
+        addZone("clipact", "dict", fw * 4, fy, fw, funcH);
+        addZone("clipact", "read", fw * 5, fy, fw, funcH);
+    }
+
+    private void buildCandLayout() {
+        float funcH = dp(24);
+        int cols = 4, rows = 4, per = cols * rows;
+        int pages = Math.max(1, (cands.size() + per - 1) / per);
+        if (candPage >= pages) candPage = pages - 1;
+        float cw = W / (float) cols;
+        float chh = (bodyH - funcH) / rows;
+        int base = candPage * per;
+        for (int i = 0; i < per; i++) {
+            int idx = base + i;
+            if (idx >= cands.size()) break;
+            int cx = i % cols, cy = i / cols;
+            addZone("canditem", String.valueOf(idx), cx * cw, bodyTop + cy * chh, cw, chh);
+        }
+        float fy = H - funcH;
+        float fw = W / 4f;
+        addZone("candpage", "-1", 0, fy, fw, funcH);
+        addZone("candpage", "1", fw, fy, fw, funcH);
+        addZone("panel", "keys", fw * 2, fy, fw, funcH);
+        addZone("back", "", fw * 3, fy, fw, funcH);
+    }
+
+    // ---------------- 绘制 ----------------
+
+    @Override
+    protected void onDraw(Canvas c) {
+        super.onDraw(c);
+        drawBackground(c);
+        drawTop(c);
+        drawCands(c);
+        if (screen == S_KEYS) drawKeys(c);
+        else if (screen == S_SYM) drawSym(c);
+        else if (screen == S_EMOJI) drawEmoji(c);
+        else if (screen == S_CLIP) drawClip(c);
+        else if (screen == S_CAND) drawCandGrid(c);
+        if (popupActive) drawPopup(c);
+    }
+
+    private void drawBackground(Canvas c) {
+        float r = dp(10);
+        RectF b = new RectF(0, 0, W, H + r);
+        if (bgShader == null) {
+            bgShader = new LinearGradient(0, 0, 0, H, th.bg1, th.bg2, Shader.TileMode.CLAMP);
+        }
+        p.setShader(bgShader);
+        p.setStyle(Paint.Style.FILL);
+        c.drawRoundRect(b, r, r, p);
+        p.setShader(null);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(0.7f));
+        p.setColor(th.stroke);
+        c.drawRoundRect(new RectF(0.5f, 0.5f, W - 0.5f, H - 0.5f), r, r, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    private void text(Canvas c, String s, float x, float y, float size, int color, boolean bold) {
+        p.setTypeface(bold ? tfBold : tf);
+        p.setTextSize(size);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setColor(color);
+        p.setStyle(Paint.Style.FILL);
+        c.drawText(s, x, y, p);
+    }
+
+    private float textY(RectF r, float size) {
+        p.setTextSize(size);
+        Paint.FontMetrics fm = p.getFontMetrics();
+        return r.centerY() - (fm.ascent + fm.descent) / 2f;
+    }
+
+    private void drawTop(Canvas c) {
+        float h = topH;
+        RectF bar = new RectF(0, 0, W, h);
+        p.setColor(0x14000000);
+        c.drawRect(bar, p);
+        float bw = W / 6f;
+        String lang = "zh".equals(pack.id) ? "中" : ("en".equals(pack.id) ? "EN"
+                : (pack.name.length() > 2 ? pack.name.substring(0, 2) : pack.name));
+        String[] labels = new String[]{"▾", lang, "符", "☺", "剪", "⚙"};
+        int[] acts = new int[]{0, 1, 2, 3, 4, 5};
+        for (int i = 0; i < 6; i++) {
+            boolean active = (i == 2 && screen == S_SYM) || (i == 3 && screen == S_EMOJI)
+                    || (i == 4 && screen == S_CLIP);
+            if (active) {
+                p.setColor(th.accent & 0x33FFFFFF);
+                c.drawRoundRect(new RectF(i * bw + dp(1), dp(1), (i + 1) * bw - dp(1), h - dp(1)), dp(4), dp(4), p);
+            }
+            text(c, labels[i], i * bw + bw / 2, h / 2 + dp(4), dp(12), active ? th.accent : th.text, false);
+        }
+    }
+
+    private void drawCands(Canvas c) {
+        float y0 = topH;
+        RectF bar = new RectF(0, y0, W, y0 + candH);
+        p.setColor(0x0F000000);
+        c.drawRect(bar, p);
+
+        float x = dp(4);
+        String left;
+        if (emojiSearch) left = "搜:" + buf.toString();
+        else if (buf.length() > 0) left = buf.toString();
+        else left = assocMode && cands.size() > 0 ? "联想" : "";
+        float size = dp(13);
+        p.setTypeface(tf);
+        p.setTextSize(size);
+        p.setTextAlign(Paint.Align.LEFT);
+        p.setColor(th.accent);
+        float lw = 0;
+        if (left.length() > 0) {
+            lw = Math.min(p.measureText(left), W * 0.42f);
+            c.save();
+            c.clipRect(0, y0, W * 0.42f, y0 + candH);
+            c.drawText(left, x, y0 + candH * 0.66f, p);
+            c.restore();
+            x += lw + dp(6);
+        }
+
+        candRects.clear();
+        float total = W - x - dp(18);
+        for (int i = 0; i < cands.size(); i++) {
+            String s = cands.get(i);
+            p.setTextSize(size);
+            float tw = p.measureText(s) + dp(12);
+            if (x + tw > W - dp(20)) break;
+            RectF r = new RectF(x, y0 + dp(2), x + tw, y0 + candH - dp(2));
+            candRects.add(r);
+            boolean first = i == 0 && buf.length() > 0;
+            if (first) {
+                p.setColor(th.accent & 0x33FFFFFF);
+                c.drawRoundRect(r, dp(4), dp(4), p);
+            }
+            text(c, s, r.centerX(), textY(r, size), size, first ? th.accent : th.text, false);
+            x += tw + dp(2);
+        }
+        if (cands.size() > 0) {
+            text(c, "›", W - dp(10), y0 + candH * 0.68f, dp(16), th.sub, true);
+        } else if ("zh".equals(pack.id) && !dict.ready && buf.length() > 0) {
+            text(c, "词库加载中", W - dp(36), y0 + candH * 0.66f, dp(10), th.sub, false);
+        }
+        if (!dict.ready && !readyTick) {
+            readyTick = true;
+            ui.postDelayed(new Runnable() {
+                public void run() {
+                    readyTick = false;
+                    if (dict.ready) {
+                        refreshCands();
+                        layoutPanel();
+                        invalidate();
+                    } else {
+                        invalidate();
+                    }
+                }
+            }, 600);
+        }
+    }
+
+    private void drawKeys(Canvas c) {
+        for (int i = 0; i < keys.size(); i++) {
+            Key k = keys.get(i);
+            drawKey(c, k, k == pressed && !popupActive);
+        }
+    }
+
+    private void drawKey(Canvas c, Key k, boolean down) {
+        RectF r = new RectF(k.x, k.y, k.x + k.w, k.y + k.h);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(down ? th.keyPressed : (k.special ? (th.key & 0xB0FFFFFF) : th.key));
+        c.drawRoundRect(r, th.radius, th.radius, p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(0.6f));
+        p.setColor(th.stroke);
+        c.drawRoundRect(r, th.radius, th.radius, p);
+        p.setStyle(Paint.Style.FILL);
+        float size = dp(14);
+        if (k.label.length() >= 3) size = dp(9);
+        else if (k.label.length() == 2) size = dp(11);
+        text(c, k.label, r.centerX(), textY(r, size), size,
+                k.special ? th.sub : th.text, false);
+    }
+
+    private void drawSym(Canvas c) {
+        float tabH = dp(19);
+        float tw = W / (float) SYM_CATS.length;
+        for (int i = 0; i < SYM_CATS.length; i++) {
+            RectF r = new RectF(i * tw, bodyTop, (i + 1) * tw, bodyTop + tabH);
+            if (i == symCat) {
+                p.setColor(th.accent & 0x33FFFFFF);
+                c.drawRoundRect(r, dp(3), dp(3), p);
+            }
+            text(c, SYM_CATS[i], r.centerX(), textY(r, dp(10)), dp(10),
+                    i == symCat ? th.accent : th.sub, false);
+        }
+        for (int i = 0; i < zones.size(); i++) {
+            Zone z = zones.get(i);
+            if (!"symitem".equals(z.act)) continue;
+            p.setColor(th.key);
+            c.drawRoundRect(z.r, dp(3), dp(3), p);
+            text(c, z.arg, z.r.centerX(), textY(z.r, dp(14)), dp(14), th.text, false);
+        }
+        String[] fl = new String[]{"‹", "›", "⌫", "空格", "↵", "ABC"};
+        float fw = W / 6f;
+        for (int i = 0; i < 6; i++) {
+            RectF r = new RectF(i * fw, H - dp(24), (i + 1) * fw, H);
+            p.setColor(th.key);
+            c.drawRoundRect(r, dp(3), dp(3), p);
+            float sz = i == 3 ? dp(9) : dp(13);
+            text(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub, false);
+        }
+    }
+
+    private void drawEmoji(Canvas c) {
+        float tabH = dp(19);
+        float tw = W / (float) EmojiStore.GROUPS.length;
+        for (int i = 0; i < EmojiStore.GROUPS.length; i++) {
+            RectF r = new RectF(i * tw, bodyTop, (i + 1) * tw, bodyTop + tabH);
+            if (i == emojiCat) {
+                p.setColor(th.accent & 0x33FFFFFF);
+                c.drawRoundRect(r, dp(3), dp(3), p);
+            }
+            text(c, EmojiStore.GROUPS[i], r.centerX(), textY(r, dp(9)), dp(9),
+                    i == emojiCat ? th.accent : th.sub, false);
+        }
+        for (int i = 0; i < zones.size(); i++) {
+            Zone z = zones.get(i);
+            if (!"emojiitem".equals(z.act)) continue;
+            p.setColor(th.key);
+            c.drawRoundRect(z.r, dp(3), dp(3), p);
+            text(c, z.arg, z.r.centerX(), textY(z.r, dp(15)), dp(15), th.text, false);
+        }
+        float fw = W / 7f;
+        String[] fl = new String[]{"‹", "搜", "⌫", "空格", "↵", "›", "ABC"};
+        for (int i = 0; i < 7; i++) {
+            RectF r = new RectF(i * fw, H - dp(24), (i + 1) * fw, H);
+            p.setColor(th.key);
+            c.drawRoundRect(r, dp(3), dp(3), p);
+            float sz = i == 3 ? dp(9) : dp(12);
+            text(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub, false);
+        }
+    }
+
+    private void drawClip(Canvas c) {
+        if (clipItems.size() == 0) {
+            text(c, "剪贴板为空", W / 2, bodyTop + bodyH / 2, dp(13), th.sub, false);
+        } else {
+            float listH = bodyH - dp(25);
+            float rh = listH / 3f;
+            int base = clipPage * 3;
+            for (int i = 0; i < 3; i++) {
+                int idx = base + i;
+                if (idx >= clipItems.size()) break;
+                ClipStore.Item it = clipItems.get(idx);
+                RectF r = new RectF(dp(2), bodyTop + i * rh + dp(1), W - dp(2), bodyTop + (i + 1) * rh - dp(1));
+                p.setColor(th.key);
+                c.drawRoundRect(r, dp(4), dp(4), p);
+                // 勾选框
+                RectF cb = new RectF(dp(5), r.centerY() - dp(8), dp(21), r.centerY() + dp(8));
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(dp(1.2f));
+                p.setColor(clipSel.contains(idx) ? th.accent : th.sub);
+                c.drawRoundRect(cb, dp(2), dp(2), p);
+                p.setStyle(Paint.Style.FILL);
+                if (clipSel.contains(idx)) {
+                    p.setColor(th.accent);
+                    c.drawRoundRect(new RectF(cb.left + dp(3), cb.top + dp(3), cb.right - dp(3), cb.bottom - dp(3)), dp(1), dp(1), p);
+                }
+                if (it.pinned) {
+                    text(c, "★", dp(28), r.centerY() + dp(4), dp(10), th.accent, false);
+                }
+                p.setTypeface(tf);
+                p.setTextSize(dp(11));
+                p.setTextAlign(Paint.Align.LEFT);
+                p.setColor(th.text);
+                c.save();
+                c.clipRect(dp(34), r.top, W - dp(8), r.bottom);
+                String txt = it.text.replace('\n', ' ');
+                c.drawText(txt, dp(34), r.centerY() + dp(4), p);
+                c.restore();
+            }
+        }
+        float fy = H - dp(25);
+        float fw = W / 6f;
+        String[] fl = new String[]{"‹", "›", "永久", "删除", "词库", "读取"};
+        for (int i = 0; i < 6; i++) {
+            RectF r = new RectF(i * fw, fy, (i + 1) * fw, H);
+            p.setColor(th.key);
+            c.drawRoundRect(r, dp(3), dp(3), p);
+            text(c, fl[i], r.centerX(), textY(r, dp(9)), dp(9), th.sub, false);
+        }
+    }
+
+    private void drawCandGrid(Canvas c) {
+        for (int i = 0; i < zones.size(); i++) {
+            Zone z = zones.get(i);
+            if (!"canditem".equals(z.act)) continue;
+            p.setColor(th.key);
+            c.drawRoundRect(z.r, dp(4), dp(4), p);
+            text(c, z.arg, z.r.centerX(), textY(z.r, dp(18)), dp(18), th.text, false);
+        }
+        float fy = H - dp(24);
+        float fw = W / 4f;
+        String[] fl = new String[]{"‹", "›", "ABC", "⌫"};
+        for (int i = 0; i < 4; i++) {
+            RectF r = new RectF(i * fw, fy, (i + 1) * fw, H);
+            p.setColor(th.key);
+            c.drawRoundRect(r, dp(3), dp(3), p);
+            text(c, fl[i], r.centerX(), textY(r, dp(12)), dp(12), th.sub, false);
+        }
+    }
+
+    private void drawPopup(Canvas c) {
+        p.setColor(0xF21A1E26);
+        c.drawRoundRect(popupRect, dp(6), dp(6), p);
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(0.8f));
+        p.setColor(th.accent & 0x88FFFFFF);
+        c.drawRoundRect(popupRect, dp(6), dp(6), p);
+        p.setStyle(Paint.Style.FILL);
+        for (int i = 0; i < popupOpts.size(); i++) {
+            RectF r = new RectF(popupRect.left + i * popupCell, popupRect.top,
+                    popupRect.left + (i + 1) * popupCell, popupRect.bottom);
+            if (i == popupSel) {
+                p.setColor(th.accent & 0x55FFFFFF);
+                c.drawRoundRect(r, dp(5), dp(5), p);
+            }
+            String s = popupOpts.get(i);
+            float sz = s.length() > 1 ? dp(13) : dp(19);
+            text(c, s, r.centerX(), textY(r, sz), sz, th.text, false);
+        }
+    }
+
+    // ---------------- 触摸 ----------------
+
+    @Override
+    public boolean onTouchEvent(MotionEvent ev) {
+        float x = ev.getX(), y = ev.getY();
+        switch (ev.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = x;
+                downY = y;
+                longFired = false;
+                pressed = null;
+                pressedCand = -1;
+                if (popupActive) {
+                    updatePopupSel(x);
+                    return true;
+                }
+                if (screen == S_KEYS) {
+                    pressed = keyAt(x, y);
+                    if (pressed != null) {
+                        bump();
+                        scheduleLong(new Runnable() {
+                            public void run() {
+                                onLongKey(pressed);
+                            }
+                        });
+                        invalidate();
+                        return true;
+                    }
+                }
+                Zone topz = zoneAt(x, y);
+                if (topz != null && "top".equals(topz.act) && "lang".equals(topz.arg)) {
+                    scheduleLong(new Runnable() {
+                        public void run() {
+                            longFired = true;
+                            if (host != null) host.openLangMenu();
+                        }
+                    });
+                    return true;
+                }
+                int ci = candAt(x, y);
+                if (ci >= 0) {
+                    pressedCand = ci;
+                    scheduleLong(new Runnable() {
+                        public void run() {
+                            longFired = true;
+                            if (host != null) {
+                                String w = cands.get(pressedCand);
+                                dict.addUserWordAuto(w);
+                                host.toast("已加入词库: " + w);
+                            }
+                            pressedCand = -1;
+                        }
+                    });
+                    invalidate();
+                    return true;
+                }
+                return true;
+            case MotionEvent.ACTION_MOVE:
+                if (popupActive) {
+                    updatePopupSel(x);
+                    return true;
+                }
+                if (pressed != null && (Math.abs(x - downX) > dp(8) || Math.abs(y - downY) > dp(8))) {
+                    cancelLong();
+                }
+                if (pressedCand >= 0 && (Math.abs(x - downX) > dp(8) || Math.abs(y - downY) > dp(8))) {
+                    cancelLong();
+                    pressedCand = -1;
+                }
+                return true;
+            case MotionEvent.ACTION_UP:
+                cancelLong();
+                if (popupActive) {
+                    updatePopupSel(x);
+                    String s = popupOpts.get(popupSel);
+                    popupActive = false;
+                    invalidate();
+                    commitVariant(s);
+                    return true;
+                }
+                if (pressed != null) {
+                    boolean skip = longFired && "back".equals(pressed.act);
+                    if (!skip && pressed.x <= x && x <= pressed.x + pressed.w
+                            && pressed.y <= y && y <= pressed.y + pressed.h) {
+                        clickKey(pressed);
+                    }
+                    pressed = null;
+                    invalidate();
+                    return true;
+                }
+                if (pressedCand >= 0) {
+                    int idx = pressedCand;
+                    pressedCand = -1;
+                    if (!longFired) commitCand(idx);
+                    invalidate();
+                    return true;
+                }
+                Zone z = zoneAt(x, y);
+                if (z != null && !(longFired && "top".equals(z.act) && "lang".equals(z.arg))) clickZone(z);
+                return true;
+            case MotionEvent.ACTION_CANCEL:
+                cancelLong();
+                pressed = null;
+                pressedCand = -1;
+                popupActive = false;
+                invalidate();
+                return true;
+        }
+        return super.onTouchEvent(ev);
+    }
+
+    private void scheduleLong(final Runnable r) {
+        cancelLong();
+        longFired = false;
+        pendingLong = r;
+        ui.postDelayed(pendingLong, 380);
+    }
+
+    private void cancelLong() {
+        if (pendingLong != null) {
+            ui.removeCallbacks(pendingLong);
+            pendingLong = null;
+        }
+        if (repeatDel != null) {
+            ui.removeCallbacks(repeatDel);
+            repeatDel = null;
+        }
+    }
+
+    private void bump() {
+        if (!Prefs.vib(ctx)) return;
+        try {
+            Vibrator v = (Vibrator) ctx.getSystemService(Context.VIBRATOR_SERVICE);
+            if (v != null) v.vibrate(8);
+        } catch (Exception ignored) {
+        }
+    }
+
+    private Key keyAt(float x, float y) {
+        for (int i = 0; i < keys.size(); i++) {
+            Key k = keys.get(i);
+            if (x >= k.x && x <= k.x + k.w && y >= k.y && y <= k.y + k.h) return k;
+        }
+        return null;
+    }
+
+    private int candAt(float x, float y) {
+        if (y < topH || y > topH + candH) return -1;
+        for (int i = 0; i < candRects.size(); i++) {
+            if (candRects.get(i).contains(x, y)) return i;
+        }
+        return -1;
+    }
+
+    private Zone zoneAt(float x, float y) {
+        for (int i = zones.size() - 1; i >= 0; i--) {
+            if (zones.get(i).r.contains(x, y)) return zones.get(i);
+        }
+        return null;
+    }
+
+    // ---------------- 长按 ----------------
+
+    private void onLongKey(final Key k) {
+        if (k == null) return;
+        longFired = true;
+        if ("char".equals(k.act)) {
+            ArrayList<String> opts = variants(k.label);
+            if (opts.size() > 1) {
+                showPopup(k, opts);
+                return;
+            }
+        }
+        if ("back".equals(k.act)) {
+            repeatDel = new Runnable() {
+                public void run() {
+                    if (host != null) host.del();
+                    ui.postDelayed(this, 55);
+                }
+            };
+            if (host != null) host.del();
+            ui.postDelayed(repeatDel, 320);
+        }
+    }
+
+    private ArrayList<String> variants(String label) {
+        ArrayList<String> r = new ArrayList<String>();
+        if (label.length() != 1) return r;
+        char ch = label.charAt(0);
+        if (ch >= '0' && ch <= '9') {
+            String sup = "⁰¹²³⁴⁵⁶⁷⁸⁹";
+            String sub = "₀₁₂₃₄₅₆₇₈₉";
+            String cir = "⓪①②③④⑤⑥⑦⑧⑨";
+            int d = ch - '0';
+            r.add(String.valueOf(ch));
+            r.add(String.valueOf(sup.charAt(d)));
+            r.add(String.valueOf(sub.charAt(d)));
+            r.add(String.valueOf(cir.charAt(d)));
+            if (d == 2) {
+                r.add("½");
+                r.add("⅔");
+            } else if (d == 3) {
+                r.add("⅓");
+                r.add("¾");
+            } else if (d == 4) {
+                r.add("¼");
+                r.add("⅘");
+            } else if (d == 5) {
+                r.add("⅕");
+                r.add("⅚");
+            } else if (d == 6) {
+                r.add("⅙");
+                r.add("⅞");
+            } else if (d == 7) {
+                r.add("⅐");
+            } else if (d == 8) {
+                r.add("⅛");
+                r.add("⅜");
+            } else if (d == 9) {
+                r.add("⅑");
+            } else if (d == 1) {
+                r.add("⅒");
+            }
+            if (d == 0) r.add("º");
+            return r;
+        }
+        if (Character.isLetter(ch)) {
+            String lower = String.valueOf(Character.toLowerCase(ch));
+            String upper = String.valueOf(Character.toUpperCase(ch));
+            r.add(lower);
+            r.add(upper);
+            String ac = pack.accents.get(Character.toLowerCase(ch));
+            if (ac != null) {
+                for (int i = 0; i < ac.length() && r.size() < 6; i++) {
+                    String a = String.valueOf(ac.charAt(i));
+                    if (!r.contains(a)) r.add(a);
+                }
+            }
+            // 假名浊音
+            String kana = kanaDakuten(ch);
+            if (kana != null) {
+                for (int i = 0; i < kana.length() && r.size() < 6; i++) {
+                    String a = String.valueOf(kana.charAt(i));
+                    if (!r.contains(a)) r.add(a);
+                }
+            }
+            return r;
+        }
+        return r;
+    }
+
+    private String kanaDakuten(char c) {
+        switch (c) {
+            case 'か': return "が";
+            case 'き': return "ぎ";
+            case 'く': return "ぐ";
+            case 'け': return "げ";
+            case 'こ': return "ご";
+            case 'さ': return "ざ";
+            case 'し': return "じ";
+            case 'す': return "ず";
+            case 'せ': return "ぜ";
+            case 'そ': return "ぞ";
+            case 'た': return "だ";
+            case 'ち': return "ぢ";
+            case 'つ': return "づ";
+            case 'て': return "で";
+            case 'と': return "ど";
+            case 'は': return "ばぱ";
+            case 'ひ': return "びぴ";
+            case 'ふ': return "ぶぷ";
+            case 'へ': return "べぺ";
+            case 'ほ': return "ぼぽ";
+            case 'う': return "ゔ";
+            default: return null;
+        }
+    }
+
+    private void showPopup(Key k, ArrayList<String> opts) {
+        popupOpts.clear();
+        popupOpts.addAll(opts);
+        popupSel = 0;
+        popupCell = dp(30);
+        float w = Math.min(W - dp(6), popupCell * popupOpts.size());
+        popupCell = w / popupOpts.size();
+        float cx = k.x + k.w / 2;
+        float left = cx - w / 2;
+        if (left < dp(3)) left = dp(3);
+        if (left + w > W - dp(3)) left = W - dp(3) - w;
+        float h = dp(36);
+        float top = k.y - h - dp(4);
+        if (top < bodyTop) top = k.y + k.h + dp(4);
+        popupRect.set(left, top, left + w, top + h);
+        popupActive = true;
+        invalidate();
+    }
+
+    private void updatePopupSel(float x) {
+        int idx = (int) ((x - popupRect.left) / popupCell);
+        if (idx < 0) idx = 0;
+        if (idx >= popupOpts.size()) idx = popupOpts.size() - 1;
+        if (idx != popupSel) {
+            popupSel = idx;
+            invalidate();
+        }
+    }
+
+    private void commitVariant(String s) {
+        if (host == null) return;
+        if (s.length() == 1 && s.charAt(0) >= '0' && s.charAt(0) <= '9') {
+            typeChar(s);
+            return;
+        }
+        if (s.length() == 1 && s.charAt(0) >= 'a' && s.charAt(0) <= 'z') {
+            typeChar(s);
+            return;
+        }
+        // 大写字母、带音标字母、上下角标、分数等直接上屏
+        if (buf.length() > 0) commitText(dict.toTrad(buf.toString()));
+        host.commit(s);
+        prevWord = "";
+        buf.setLength(0);
+        assocMode = false;
+        refreshCands();
+    }
+
+    // ---------------- 点击 ----------------
+
+    private void clickKey(Key k) {
+        bump();
+        if ("char".equals(k.act)) {
+            typeChar(k.arg);
+        } else if ("shift".equals(k.act)) {
+            if (caps) {
+                caps = false;
+                shift = false;
+            } else if (shift) {
+                caps = true;
+            } else {
+                shift = true;
+            }
+            layoutPanel();
+            invalidate();
+        } else if ("back".equals(k.act)) {
+            backspace();
+        } else if ("space".equals(k.act)) {
+            space();
+        } else if ("enter".equals(k.act)) {
+            doEnter();
+        } else if ("panel".equals(k.act)) {
+            screen = S_SYM;
+            if ("sym".equals(k.arg)) {
+                symCat = 5;
+                symPage = 0;
+                if (!"zh".equals(pack.id) && !"en".equals(pack.id)) symCat = 0;
+            }
+            layoutPanel();
+            invalidate();
+        }
+    }
+
+    private void clickZone(Zone z) {
+        bump();
+        String a = z.act;
+        if ("top".equals(a)) {
+            if ("hide".equals(z.arg)) {
+                if (host != null) host.hide();
+            } else if ("lang".equals(z.arg)) {
+                toggleLang();
+            } else if ("sym".equals(z.arg)) {
+                screen = screen == S_SYM ? S_KEYS : S_SYM;
+                layoutPanel();
+                invalidate();
+            } else if ("emoji".equals(z.arg)) {
+                screen = screen == S_EMOJI ? S_KEYS : S_EMOJI;
+                if (screen == S_EMOJI) emojiPage = 0;
+                layoutPanel();
+                invalidate();
+            } else if ("clip".equals(z.arg)) {
+                if (screen == S_CLIP) {
+                    screen = S_KEYS;
+                } else {
+                    reloadClip();
+                    screen = S_CLIP;
+                }
+                layoutPanel();
+                invalidate();
+            } else if ("settings".equals(z.arg)) {
+                if (host != null) host.openSettings();
+            }
+            return;
+        }
+        if ("cand".equals(a)) {
+            screen = S_CAND;
+            candPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("panel".equals(a)) {
+            if ("keys".equals(z.arg)) {
+                screen = S_KEYS;
+                emojiSearch = false;
+                buf.setLength(0);
+                refreshCands();
+                layoutPanel();
+                invalidate();
+            }
+            return;
+        }
+        if ("back".equals(a)) {
+            backspace();
+            return;
+        }
+        if ("space".equals(a)) {
+            space();
+            return;
+        }
+        if ("enter".equals(a)) {
+            doEnter();
+            return;
+        }
+        if ("symtab".equals(a)) {
+            symCat = Integer.parseInt(z.arg);
+            symPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("symitem".equals(a)) {
+            if (buf.length() > 0) {
+                commitText(dict.toTrad(buf.toString()));
+                buf.setLength(0);
+            }
+            if (host != null) host.commit(z.arg);
+            prevWord = "";
+            refreshCands();
+            return;
+        }
+        if ("sympage".equals(a)) {
+            symPage += Integer.parseInt(z.arg);
+            if (symPage < 0) symPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("emojitab".equals(a)) {
+            emojiCat = Integer.parseInt(z.arg);
+            emojiPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("emojiitem".equals(a)) {
+            if (host != null) host.commit(z.arg);
+            return;
+        }
+        if ("emojipage".equals(a)) {
+            emojiPage += Integer.parseInt(z.arg);
+            if (emojiPage < 0) emojiPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("emosearch".equals(a)) {
+            emojiSearch = true;
+            screen = S_KEYS;
+            buf.setLength(0);
+            assocMode = false;
+            refreshCands();
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("cliprow".equals(a)) {
+            int idx = Integer.parseInt(z.arg);
+            if (idx >= 0 && idx < clipItems.size() && host != null) {
+                host.commit(clipItems.get(idx).text);
+                ClipStore.add(ctx, clipItems.get(idx).text);
+            }
+            return;
+        }
+        if ("clipcheck".equals(a)) {
+            int idx = Integer.parseInt(z.arg);
+            if (clipSel.contains(idx)) clipSel.remove(Integer.valueOf(idx));
+            else clipSel.add(idx);
+            invalidate();
+            return;
+        }
+        if ("clippage".equals(a)) {
+            clipPage += Integer.parseInt(z.arg);
+            if (clipPage < 0) clipPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("clipact".equals(a)) {
+            clipAction(z.arg);
+            return;
+        }
+        if ("canditem".equals(a)) {
+            commitCand(Integer.parseInt(z.arg));
+            screen = S_KEYS;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if ("candpage".equals(a)) {
+            candPage += Integer.parseInt(z.arg);
+            if (candPage < 0) candPage = 0;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+    }
+
+    private void clipAction(String act) {
+        if (clipItems.size() == 0) return;
+        ArrayList<Integer> targets = new ArrayList<Integer>();
+        if (clipSel.size() > 0) {
+            targets.addAll(clipSel);
+        } else {
+            targets.add(clipPage * 3);
+        }
+        if ("pin".equals(act)) {
+            for (int i = 0; i < targets.size(); i++) {
+                int k = targets.get(i);
+                if (k >= 0 && k < clipItems.size()) {
+                    ClipStore.Item it = clipItems.get(k);
+                    it.pinned = !it.pinned;
+                }
+            }
+            ClipStore.save(ctx, clipItems);
+            if (host != null) host.toast("已切换暂存/永久");
+        } else if ("del".equals(act)) {
+            ClipStore.remove(ctx, clipItems, targets);
+            clipSel.clear();
+            if (host != null) host.toast("已删除 " + targets.size() + " 条");
+        } else if ("dict".equals(act)) {
+            int added = 0;
+            for (int i = 0; i < targets.size(); i++) {
+                int k = targets.get(i);
+                if (k >= 0 && k < clipItems.size()) {
+                    String t = clipItems.get(k).text;
+                    if (t.length() > 0 && t.length() <= 12) {
+                        dict.addUserWordAuto(t);
+                        added++;
+                    }
+                }
+            }
+            if (host != null) host.toast("已加入词库 " + added + " 条");
+        } else if ("read".equals(act)) {
+            if (host != null) {
+                String t = host.clipboard();
+                if (t != null && t.length() > 0) {
+                    ClipStore.add(ctx, t);
+                    reloadClip();
+                    if (host != null) host.toast("已读取系统剪贴板");
+                } else {
+                    host.toast("系统剪贴板为空");
+                }
+            }
+        }
+        reloadClip();
+        layoutPanel();
+        invalidate();
+    }
+
+    // ---------------- 输入逻辑 ----------------
+
+    private void typeChar(String s) {
+        if (s == null || s.length() == 0) return;
+        if (emojiSearch) {
+            if (s.length() == 1 && Character.isLetter(s.charAt(0))) {
+                buf.append(s.toLowerCase());
+            } else if ("⌫".equals(s)) {
+                if (buf.length() > 0) buf.deleteCharAt(buf.length() - 1);
+            }
+            refreshCands();
+            invalidate();
+            return;
+        }
+        if ("zh".equals(pack.id)) {
+            if (s.length() == 1 && s.charAt(0) >= 'a' && s.charAt(0) <= 'z') {
+                if (assocMode) {
+                    assocMode = false;
+                }
+                if (shift) {
+                    shift = false;
+                    caps = false;
+                    layoutPanel();
+                }
+                buf.append(s.charAt(0));
+                refreshCands();
+                invalidate();
+                return;
+            }
+            if (s.length() == 1 && s.charAt(0) >= 'A' && s.charAt(0) <= 'Z') {
+                // 选择大写：直接上屏
+                if (buf.length() > 0) commitCand(0);
+                if (host != null) host.commit(s);
+                if (shift && !caps) {
+                    shift = false;
+                    layoutPanel();
+                }
+                return;
+            }
+            if (host != null) {
+                if (buf.length() > 0) commitCand(0);
+                host.commit(s);
+            }
+            return;
+        }
+        if ("en".equals(pack.id)) {
+            if (s.length() == 1 && Character.isLetter(s.charAt(0))) {
+                String ch = shift || caps ? s.toUpperCase() : s.toLowerCase();
+                buf.append(ch);
+                if (shift && !caps) {
+                    shift = false;
+                    layoutPanel();
+                }
+                refreshCands();
+                invalidate();
+                return;
+            }
+            if (host != null) {
+                if (buf.length() > 0) {
+                    host.commit(buf.toString());
+                    buf.setLength(0);
+                }
+                host.commit(s);
+                refreshCands();
+                invalidate();
+            }
+            return;
+        }
+        // 其他语言包：直接上屏
+        String out = s;
+        if (shift && !caps && s.length() == 1) out = s.toUpperCase();
+        if (host != null) host.commit(out);
+        if (shift && !caps) {
+            shift = false;
+            layoutPanel();
+        }
+        invalidate();
+    }
+
+    private void backspace() {
+        if (emojiSearch) {
+            if (buf.length() > 0) {
+                buf.deleteCharAt(buf.length() - 1);
+                refreshCands();
+                invalidate();
+            } else {
+                emojiSearch = false;
+                screen = S_EMOJI;
+                layoutPanel();
+                invalidate();
+            }
+            return;
+        }
+        if (buf.length() > 0) {
+            buf.deleteCharAt(buf.length() - 1);
+            refreshCands();
+            invalidate();
+            return;
+        }
+        if (assocMode) {
+            assocMode = false;
+            cands.clear();
+            invalidate();
+            return;
+        }
+        if (host != null) host.del();
+    }
+
+    private void space() {
+        if (emojiSearch) {
+            emojiSearch = false;
+            screen = S_EMOJI;
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        if (buf.length() > 0) {
+            commitCand(0);
+            return;
+        }
+        if (assocMode && cands.size() > 0) {
+            commitCand(0);
+            return;
+        }
+        if (host != null) host.commit(" ");
+        prevWord = "";
+        refreshCands();
+    }
+
+    private void doEnter() {
+        if (buf.length() > 0) commitCand(0);
+        if (host != null) host.enter();
+        prevWord = "";
+        assocMode = false;
+        refreshCands();
+    }
+
+    private void commitCand(int i) {
+        if (i < 0 || i >= cands.size()) return;
+        String s = cands.get(i);
+        if (emojiSearch) {
+            if (host != null) host.commit(s);
+            emojiSearch = false;
+            screen = S_EMOJI;
+            buf.setLength(0);
+            refreshCands();
+            layoutPanel();
+            invalidate();
+            return;
+        }
+        commitText(s);
+        buf.setLength(0);
+        if ("en".equals(pack.id)) {
+            if (host != null) host.commit(" ");
+            prevWord = "";
+            assocMode = false;
+        } else {
+            dict.learnPair(prevWord, s);
+            prevWord = s;
+            assocMode = Prefs.assoc(ctx);
+        }
+        refreshCands();
+        layoutPanel();
+        invalidate();
+    }
+
+    private void commitText(String s) {
+        if (host == null) return;
+        String out = s;
+        if ("zh".equals(pack.id) && Prefs.trad(ctx)) out = dict.toTrad(s);
+        host.commit(out);
+    }
+
+    private void refreshCands() {
+        cands.clear();
+        candRects.clear();
+        if (emojiSearch) {
+            if (buf.length() > 0) {
+                ArrayList<Integer> r = emoji.search(buf.toString());
+                for (int i = 0; i < r.size(); i++) cands.add(emoji.emoji(r.get(i)));
+            }
+        } else if ("zh".equals(pack.id)) {
+            if (buf.length() > 0) {
+                cands.addAll(dict.query(buf.toString(), Prefs.rare(ctx)));
+            } else if (assocMode && Prefs.assoc(ctx)) {
+                cands.addAll(dict.assoc(prevWord, Prefs.rare(ctx)));
+            }
+        } else if ("en".equals(pack.id)) {
+            if (buf.length() > 0) {
+                String q = buf.toString().toLowerCase();
+                for (int i = 0; i < enWords.length && cands.size() < 5; i++) {
+                    if (enWords[i].startsWith(q) && !enWords[i].equals(q)) cands.add(enWords[i]);
+                }
+            }
+        }
+    }
+
+    private void toggleLang() {
+        if ("zh".equals(pack.id)) {
+            Prefs.setLang(ctx, "en");
+        } else {
+            Prefs.setLang(ctx, "zh");
+        }
+        pack = LangPack.get(ctx, Prefs.lang(ctx));
+        buf.setLength(0);
+        assocMode = false;
+        shift = false;
+        caps = false;
+        refreshCands();
+        layoutPanel();
+        invalidate();
+    }
+
+    public void refresh() {
+        reload();
+        refreshCands();
+        layoutPanel();
+        invalidate();
+    }
+
+    @Override
+    protected void onDetachedFromWindow() {
+        super.onDetachedFromWindow();
+        try {
+            dict.saveBigram();
+        } catch (Exception ignored) {
+        }
+    }
+}

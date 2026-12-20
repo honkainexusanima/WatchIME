@@ -1,0 +1,12 @@
+{
+ "name": "极夜玻璃",
+ "bg1": "#F00B1220",
+ "bg2": "#F0050810",
+ "key": "#26FFFFFF",
+ "keyPressed": "#5A8AB4FF",
+ "text": "#F2F6FF",
+ "sub": "#99A9BEDC",
+ "accent": "#8AB4FF",
+ "stroke": "#1AFFFFFF",
+ "radius": 7
+}

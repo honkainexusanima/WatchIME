@@ -1,0 +1,12 @@
+{
+ "name": "雾白玻璃",
+ "bg1": "#F2F7F9FC",
+ "bg2": "#F2E8EEF6",
+ "key": "#FFFFFFFF",
+ "keyPressed": "#FFD6E2F5",
+ "text": "#FF1B2430",
+ "sub": "#993B4757",
+ "accent": "#3B7BF6",
+ "stroke": "#1F000000",
+ "radius": 8
+}

@@ -1,0 +1,40 @@
+{
+ "items": [
+  {
+   "name": "极夜玻璃",
+   "file": "night-glass.json",
+   "size": 219,
+   "sha256": "200af5b31f7eb9a45d80505827cde1dc448aa59401d85dcd84a6d64b17338df9"
+  },
+  {
+   "name": "雾白玻璃",
+   "file": "mist-white.json",
+   "size": 221,
+   "sha256": "698eb4cca5c163b5754d08bb6f4ebce401357cd27708fc9d044136475604d833"
+  },
+  {
+   "name": "深海蓝",
+   "file": "deep-sea.json",
+   "size": 216,
+   "sha256": "2e5c974b078c49dadb31b9e6eb6badad2aa0753780996b8f5f5d7a09fe085236"
+  },
+  {
+   "name": "樱粉",
+   "file": "sakura.json",
+   "size": 215,
+   "sha256": "4a36bfd371cece16b95ca5b8bce216d3a70c2937ebb71c97245f1dc6a7507f61"
+  },
+  {
+   "name": "青竹",
+   "file": "bamboo.json",
+   "size": 215,
+   "sha256": "11d9a12a0ac92c5b423b12a0939487c29f953576792eb29b53d3a82eda2d02dc"
+  },
+  {
+   "name": "琥珀",
+   "file": "amber.json",
+   "size": 215,
+   "sha256": "cba945a0826273a221300c40200462a83c47e13d8f29db2c0acdca935f0a6580"
+  }
+ ]
+}

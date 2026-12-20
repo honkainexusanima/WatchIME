@@ -1,0 +1,23 @@
+{
+ "id": "es",
+ "name": "Español",
+ "rows": [
+  "qwertyuiop",
+  "asdfghjklñ",
+  "zxcvbnm"
+ ],
+ "shift": [
+  "QWERTYUIOP",
+  "ASDFGHJKLÑ",
+  "ZXCVBNM"
+ ],
+ "accents": {
+  "a": "áàâãä",
+  "e": "éèêë",
+  "i": "íìîï",
+  "o": "óòôõö",
+  "u": "úùûü",
+  "c": "ç",
+  "n": "ñ"
+ }
+}

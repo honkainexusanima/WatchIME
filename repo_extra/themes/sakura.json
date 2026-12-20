@@ -1,0 +1,12 @@
+{
+ "name": "樱粉",
+ "bg1": "#F02A1520",
+ "bg2": "#F0150A11",
+ "key": "#30FFFFFF",
+ "keyPressed": "#66FF9DC0",
+ "text": "#FFF7F0F5",
+ "sub": "#99E8BDD0",
+ "accent": "#FF9DC0",
+ "stroke": "#1AFFFFFF",
+ "radius": 9
+}

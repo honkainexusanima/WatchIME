@@ -1,0 +1,12 @@
+{
+ "name": "深海蓝",
+ "bg1": "#F00A2038",
+ "bg2": "#F0040E1C",
+ "key": "#2BFFFFFF",
+ "keyPressed": "#6687D6FF",
+ "text": "#F0F8FF",
+ "sub": "#99A9CDE8",
+ "accent": "#6FD8FF",
+ "stroke": "#1AFFFFFF",
+ "radius": 7
+}

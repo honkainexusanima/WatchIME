@@ -1,0 +1,12 @@
+{
+ "name": "青竹",
+ "bg1": "#F0192C25",
+ "bg2": "#F00A1410",
+ "key": "#2EFFFFFF",
+ "keyPressed": "#668FE3B0",
+ "text": "#FFF0FFF6",
+ "sub": "#99C0E4D2",
+ "accent": "#8FE3B0",
+ "stroke": "#1AFFFFFF",
+ "radius": 7
+}

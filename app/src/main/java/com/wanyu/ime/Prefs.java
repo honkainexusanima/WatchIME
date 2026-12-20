@@ -1,0 +1,110 @@
+package com.wanyu.ime;
+
+import android.content.Context;
+import android.content.SharedPreferences;
+
+/** 全局设置。 */
+public final class Prefs {
+    private static SharedPreferences sp(Context c) {
+        return c.getSharedPreferences("ime", Context.MODE_PRIVATE);
+    }
+
+    public static float scale(Context c) {
+        return sp(c).getFloat("scale", 1f);
+    }
+
+    public static void setScale(Context c, float v) {
+        sp(c).edit().putFloat("scale", v).apply();
+    }
+
+    /** 0 紧凑 1 标准 2 宽松 */
+    public static int rowSize(Context c) {
+        return sp(c).getInt("rowsize", 1);
+    }
+
+    public static void setRowSize(Context c, int v) {
+        sp(c).edit().putInt("rowsize", v).apply();
+    }
+
+    public static boolean trad(Context c) {
+        return sp(c).getBoolean("trad", false);
+    }
+
+    public static void setTrad(Context c, boolean v) {
+        sp(c).edit().putBoolean("trad", v).apply();
+    }
+
+    public static boolean rare(Context c) {
+        return sp(c).getBoolean("rare", false);
+    }
+
+    public static void setRare(Context c, boolean v) {
+        sp(c).edit().putBoolean("rare", v).apply();
+    }
+
+    public static boolean assoc(Context c) {
+        return sp(c).getBoolean("assoc", true);
+    }
+
+    public static void setAssoc(Context c, boolean v) {
+        sp(c).edit().putBoolean("assoc", v).apply();
+    }
+
+    public static boolean vib(Context c) {
+        return sp(c).getBoolean("vib", true);
+    }
+
+    public static void setVib(Context c, boolean v) {
+        sp(c).edit().putBoolean("vib", v).apply();
+    }
+
+    public static boolean autoClip(Context c) {
+        return sp(c).getBoolean("autoclip", true);
+    }
+
+    public static void setAutoClip(Context c, boolean v) {
+        sp(c).edit().putBoolean("autoclip", v).apply();
+    }
+
+    public static int clipMax(Context c) {
+        return sp(c).getInt("clipmax", 30);
+    }
+
+    public static void setClipMax(Context c, int v) {
+        sp(c).edit().putInt("clipmax", v).apply();
+    }
+
+    public static String theme(Context c) {
+        return sp(c).getString("theme", "玻璃夜");
+    }
+
+    public static void setTheme(Context c, String v) {
+        sp(c).edit().putString("theme", v).apply();
+    }
+
+    public static String font(Context c) {
+        return sp(c).getString("font", "");
+    }
+
+    public static void setFont(Context c, String v) {
+        sp(c).edit().putString("font", v).apply();
+    }
+
+    public static String lang(Context c) {
+        return sp(c).getString("lang", "zh");
+    }
+
+    public static void setLang(Context c, String v) {
+        sp(c).edit().putString("lang", v).apply();
+    }
+
+    public static boolean hintShown(Context c) {
+        return sp(c).getBoolean("hint", false);
+    }
+
+    public static void setHintShown(Context c, boolean v) {
+        sp(c).edit().putBoolean("hint", v).apply();
+    }
+
+    private Prefs() {}
+}
