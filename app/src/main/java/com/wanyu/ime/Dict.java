@@ -435,8 +435,20 @@ public final class Dict {
         }
 
         // 多词连打：候选很少时按音节/整词切分组合
-        if (!hasExact && input.length() >= 4 && out.size() < 24) {
+        if (!hasExact && input.length() >= 4 && out.size() < 60) {
             combine(input, out, rareOn);
+        }
+        // 兜底：连打也组不出句子时，至少给最长可读音节的首字，点了能上屏、剩下的拼音继续留着
+        if (out.isEmpty() && input.length() >= 2) {
+            for (int l = Math.min(6, input.length()); l >= 2; l--) {
+                String s = input.substring(0, l);
+                if (!syllables.contains(s)) continue;
+                ArrayList<String> ch = singleChars(s, rareOn, 6);
+                if (!ch.isEmpty()) {
+                    out.addAll(ch);
+                    break;
+                }
+            }
         }
         if (out.size() > 80) return new ArrayList<String>(out.subList(0, 80));
         return out;
@@ -450,6 +462,13 @@ public final class Dict {
             this.t = t;
             this.f = f;
         }
+    }
+
+    /** 一个段的代价：按字数缓慢递增。单字对数词频约 11、段代价 13，拆成单字才不至于压过真词。 */
+    private static double segCost(String t) {
+        int len = t.codePointCount(0, t.length());
+        if (len <= 1) return 13.0;
+        return 8.0 + 1.2 * (len - 1);
     }
 
     /** 一段拼音可选的候选：整词优先，其次单字，按词频排序。 */
@@ -485,8 +504,6 @@ public final class Dict {
     private void combine(String input, ArrayList<String> out, boolean rareOn) {
         int n = input.length();
         final double NEG = -1e18;
-        final double wordCost = 11.5;
-        final double charCost = 13.0;
         double[] sc = new double[n + 1];
         int[] cut = new int[n + 1];
         for (int i = 0; i <= n; i++) sc[i] = NEG;
@@ -497,8 +514,7 @@ public final class Dict {
                 ArrayList<Cand> cs = segCands(input.substring(i, i + l), rareOn, 3);
                 if (cs.isEmpty()) continue;
                 Cand c = cs.get(0);
-                double cost = c.t.codePointCount(0, c.t.length()) >= 2 ? wordCost : charCost;
-                double v = Math.log(c.f + 1) - cost + sc[i + l];
+                double v = Math.log(c.f + 1) - segCost(c.t) + sc[i + l];
                 if (v > sc[i]) {
                     sc[i] = v;
                     cut[i] = l;
@@ -516,7 +532,7 @@ public final class Dict {
             groups.add(cs);
             p += l;
         }
-        if (groups.isEmpty() || groups.size() > 10) return;
+        if (groups.isEmpty() || groups.size() > 24) return;
         ArrayList<String> texts = new ArrayList<String>(6);
         ArrayList<Double> scores = new ArrayList<Double>(6);
         texts.add("");
@@ -528,7 +544,7 @@ public final class Dict {
             for (int i = 0; i < texts.size(); i++) {
                 for (int j = 0; j < cs.size() && j < 3; j++) {
                     nt.add(texts.get(i) + cs.get(j).t);
-                    ns.add(scores.get(i) + Math.log(cs.get(j).f + 1));
+                    ns.add(scores.get(i) + Math.log(cs.get(j).f + 1) - segCost(cs.get(j).t));
                 }
             }
             Integer[] order = new Integer[nt.size()];
@@ -548,10 +564,19 @@ public final class Dict {
                 scores.add(ns.get(order[i]));
             }
         }
+        // 整句优先：最长的那条组合结果排第一，长拼音一眼就能看到整句
+        String best = null;
+        for (int i = 0; i < texts.size() && i < 6; i++) {
+            String t = texts.get(i);
+            if (t.length() == 0) continue;
+            if (best == null || t.length() > best.length()) best = t;
+        }
         int ins = 0;
+        if (best != null && !out.contains(best)) out.add(ins++, best);
         for (int i = 0; i < texts.size() && i < 6; i++) {
             String t = texts.get(i);
             if (t.length() == 0 || out.contains(t)) continue;
+            if (ins > 48) break;
             out.add(ins++, t);
         }
     }

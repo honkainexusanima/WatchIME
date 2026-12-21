@@ -729,9 +729,9 @@ public class ImeView extends View {
         p.setColor(th.accent);
         float lw = 0;
         if (left.length() > 0) {
-            lw = Math.min(p.measureText(left), W * 0.42f);
+            lw = Math.min(p.measureText(left), W * 0.30f);
             c.save();
-            c.clipRect(0, y0, W * 0.42f, y0 + candH);
+            c.clipRect(0, y0, W * 0.30f, y0 + candH);
             c.drawText(left, x, y0 + candH * 0.66f, p);
             c.restore();
             x += lw + dp(6);
@@ -741,9 +741,20 @@ public class ImeView extends View {
         float total = W - x - dp(18);
         for (int i = 0; i < cands.size(); i++) {
             String s = cands.get(i);
-            p.setTextSize(size);
+            float fs = size;
+            p.setTypeface(tf);
+            p.setTextSize(fs);
+            float avail = W - dp(20) - x;
             float tw = p.measureText(s) + dp(12);
-            if (x + tw > W - dp(20)) break;
+            if (tw > avail) {
+                // 首选候选（长拼音时通常是整句）缩字号也要露出来，免得看不见、点不到
+                if (i != 0 || avail < dp(36)) break;
+                while (fs > dp(9) && p.measureText(s) + dp(12) > avail) {
+                    fs -= dp(0.5f);
+                    p.setTextSize(fs);
+                }
+                tw = Math.min(p.measureText(s) + dp(12), avail);
+            }
             RectF r = new RectF(x, y0 + dp(2), x + tw, y0 + candH - dp(2));
             candRects.add(r);
             boolean first = i == 0 && buf.length() > 0;
@@ -751,7 +762,7 @@ public class ImeView extends View {
                 p.setColor(th.accent & 0x26FFFFFF);
                 c.drawRoundRect(r, dp(6), dp(6), p);
             }
-            text(c, s, r.centerX(), textY(r, size), size, first ? th.accent : th.text, false);
+            text(c, s, r.centerX(), textY(r, fs), fs, first ? th.accent : th.text, false);
             x += tw + dp(2);
         }
         if (cands.size() > 0) {
@@ -1764,6 +1775,15 @@ public class ImeView extends View {
             return;
         }
         commitText(s);
+        // 分词上屏：候选只覆盖拼音的一部分时，剩下的拼音留在输入里继续选
+        String rest = "";
+        if ("zh".equals(pack.id)) {
+            String pin = dict.pinyinOf(s);
+            String cur = buf.toString();
+            if (pin.length() > 0 && cur.length() > pin.length() && cur.startsWith(pin)) {
+                rest = cur.substring(pin.length());
+            }
+        }
         buf.setLength(0);
         if ("en".equals(pack.id)) {
             if (host != null) host.commit(" ");
@@ -1772,7 +1792,8 @@ public class ImeView extends View {
         } else {
             dict.learnPair(prevWord, s);
             prevWord = s;
-            assocMode = Prefs.assoc(ctx);
+            if (rest.length() > 0) buf.append(rest);
+            assocMode = buf.length() == 0 && Prefs.assoc(ctx);
         }
         refreshCands();
         layoutPanel();
