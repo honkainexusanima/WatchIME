@@ -6,7 +6,11 @@ import android.app.ProgressDialog;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
@@ -19,6 +23,7 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -33,7 +38,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.util.ArrayList;
 
-/** 设置界面：键盘、语言、主题、字体、词库、剪贴板、更新。 */
+/** 设置界面：仿 Gboard 设置页（大标题 + 图标行 + 分组卡片 + 二级页）。 */
 public class SettingsActivity extends Activity {
 
     private static final int REQ_DICT = 100;
@@ -41,6 +46,7 @@ public class SettingsActivity extends Activity {
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout list;
+    private ScrollView scroll;
 
     private final class DlItem {
         String name;
@@ -62,8 +68,8 @@ public class SettingsActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().setStatusBarColor(0xFF0B0E13);
-        buildUi();
+        getWindow().setStatusBarColor(0xFF101317);
+        buildShell();
         String focus = getIntent() == null ? null : getIntent().getStringExtra("focus");
         if ("lang".equals(focus)) ui.postDelayed(new Runnable() {
             public void run() {
@@ -76,131 +82,266 @@ public class SettingsActivity extends Activity {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private void buildUi() {
-        ScrollView sv = new ScrollView(this);
-        sv.setBackgroundColor(0xFF0B0E13);
-        list = new LinearLayout(this);
-        list.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(8);
-        list.setPadding(pad, pad, pad, dp(24));
-        sv.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
+    /** 固定头部（返回 + 标题）+ 可滚动内容，仿 Gboard：先小标题栏，再大标题，再圆角分组列表。 */
+    private void buildShell() {
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(0xFF101317);
 
-        TextView t = new TextView(this);
-        t.setText("腕语输入法");
-        t.setTextColor(0xFFFFFFFF);
-        t.setTextSize(19);
-        t.setGravity(Gravity.CENTER);
-        t.setPadding(0, dp(8), 0, dp(2));
-        list.addView(t);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(6), dp(2), dp(8), dp(2));
+        bar.setLayoutParams(new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
 
-        TextView sub = new TextView(this);
-        sub.setText("版本 " + App.VERSION_NAME + " · 26键拼音 · 全功能手表输入法");
-        sub.setTextColor(0xFF8A93A3);
-        sub.setTextSize(10);
-        sub.setGravity(Gravity.CENTER);
-        sub.setPadding(0, 0, 0, dp(8));
-        list.addView(sub);
-
-        addRow("键盘大小", "当前 " + Math.round(Prefs.scale(this) * 100) + "%", new View.OnClickListener() {
-            public void onClick(View v) {
-                scaleDialog();
-            }
-        });
-        addRow("键盘高度", new String[]{"紧凑", "标准", "宽松"}[Prefs.rowSize(SettingsActivity.this)],
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        heightDialog();
-                    }
-                });
-        addRow("输入语言与输入方式", currentLangLabel(), new View.OnClickListener() {
-            public void onClick(View v) {
-                langDialog();
-            }
-        });
-        addRow("繁体输出", Prefs.trad(this) ? "已开启（候选与上屏转繁体）" : "已关闭", new View.OnClickListener() {
-            public void onClick(View v) {
-                Prefs.setTrad(SettingsActivity.this, !Prefs.trad(SettingsActivity.this));
-                refreshRows();
-            }
-        });
-        addRow("生僻字候选", Prefs.rare(this) ? "已开启（Unihan 扩展字）" : "已关闭", new View.OnClickListener() {
-            public void onClick(View v) {
-                Prefs.setRare(SettingsActivity.this, !Prefs.rare(SettingsActivity.this));
-                refreshRows();
-            }
-        });
-        addRow("连续联想", Prefs.assoc(this) ? "已开启（学习你的用词习惯）" : "已关闭", new View.OnClickListener() {
-            public void onClick(View v) {
-                Prefs.setAssoc(SettingsActivity.this, !Prefs.assoc(SettingsActivity.this));
-                refreshRows();
-            }
-        });
-        addRow("主题", Prefs.theme(this) + " · 可下载更多", new View.OnClickListener() {
-            public void onClick(View v) {
-                themeDialog();
-            }
-        });
-        addRow("字体", fontLabel(), new View.OnClickListener() {
-            public void onClick(View v) {
-                fontDialog();
-            }
-        });
-        addRow("词库", "用户词 " + Dict.get(this).userWords().size() + " 条 · 可下载/导入", new View.OnClickListener() {
-            public void onClick(View v) {
-                dictDialog();
-            }
-        });
-        addRow("剪贴板", "最多 " + Prefs.clipMax(this) + " 条 · 自动保存"
-                + (Prefs.autoClip(this) ? "开" : "关"), new View.OnClickListener() {
-            public void onClick(View v) {
-                clipDialog();
-            }
-        });
-        addRow("按键振动", Prefs.vib(this) ? "已开启" : "已关闭", new View.OnClickListener() {
-            public void onClick(View v) {
-                Prefs.setVib(SettingsActivity.this, !Prefs.vib(SettingsActivity.this));
-                refreshRows();
-            }
-        });
-        addRow("下载诊断", "看看哪条下载线路通", new View.OnClickListener() {
-            public void onClick(View v) {
-                diagnose();
-            }
-        });
-        addRow("检查更新", "当前版本 " + versionLabel(), new View.OnClickListener() {
-            public void onClick(View v) {
-                checkUpdate();
-            }
-        });
-        addRow("启用输入法", "设置 → 语言和输入法 → 当前输入法", new View.OnClickListener() {
-            public void onClick(View v) {
-                new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
-                        .setTitle("启用腕语输入法")
-                        .setMessage("1. 打开手表「设置」\n2. 进入「语言和输入法 / 输入法」\n3. 勾选「腕语输入法」\n4. 在「当前输入法」中选择「腕语输入法」\n\n点击输入框即可弹出键盘。\n\n收起键盘：键盘顶栏最左侧「▾」。")
-                        .setPositiveButton("知道了", null).show();
-            }
-        });
-        addRow("返回输入", "关闭设置，回到刚才的输入框", new View.OnClickListener() {
+        IconView back = new IconView(this, IconView.BACK);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(30), dp(30));
+        back.setLayoutParams(blp);
+        back.setClickable(true);
+        back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
                 finish();
             }
         });
-        addRow("关于", "纯本地拼音引擎 · 无广告 · 无联网词库上报", new View.OnClickListener() {
-            public void onClick(View v) {
-                new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
-                        .setTitle("关于腕语输入法")
-                        .setMessage("版本 " + versionLabel() + "\n\n拼音词库 18 万条、表情 1900+、繁简转换、剪贴板、主题与字体下载。\n\n更新与字体、主题、语言包均来自 GitHub 公开仓库，可离线使用核心输入。")
-                        .setPositiveButton("关闭", null).show();
-            }
-        });
+        bar.addView(back);
 
-        setContentView(sv);
+        TextView title = new TextView(this);
+        title.setText("设置");
+        title.setTextColor(0xFFE8EDF5);
+        title.setTextSize(14);
+        title.setPadding(dp(4), 0, 0, 0);
+        bar.addView(title);
+
+        View gap = new View(this);
+        gap.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+        bar.addView(gap);
+
+        TextView ver = new TextView(this);
+        ver.setText("v" + versionLabel());
+        ver.setTextColor(0xFF6E7686);
+        ver.setTextSize(8);
+        bar.addView(ver);
+
+        root.addView(bar);
+
+        scroll = new ScrollView(this);
+        scroll.setFillViewport(true);
+        list = new LinearLayout(this);
+        list.setOrientation(LinearLayout.VERTICAL);
+        int pad = dp(8);
+        list.setPadding(pad, 0, pad, dp(20));
+        scroll.addView(list, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        root.addView(scroll, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        setContentView(root);
+        rebuildRows();
     }
 
+    /** 只重建列表内容，保留滚动位置与头部。 */
     private void refreshRows() {
+        final int keep = scroll.getScrollY();
+        rebuildRows();
+        scroll.post(new Runnable() {
+            public void run() {
+                scroll.scrollTo(0, keep);
+            }
+        });
+    }
+
+    private void rebuildRows() {
         list.removeAllViews();
-        buildUi();
+
+        // 大标题（Gboard 的 Settings 大字）
+        TextView big = new TextView(this);
+        big.setText("腕语输入法");
+        big.setTextColor(0xFFF3F6FA);
+        big.setTextSize(21);
+        big.setPadding(dp(6), dp(6), 0, dp(1));
+        list.addView(big);
+
+        TextView sub = new TextView(this);
+        sub.setText("26 键拼音 · 全拼/简拼 · 繁简 · 表情 · 剪贴板");
+        sub.setTextColor(0xFF7C8494);
+        sub.setTextSize(8.5f);
+        sub.setPadding(dp(6), 0, 0, dp(6));
+        list.addView(sub);
+
+        // 组 1：键盘
+        LinearLayout g1 = group();
+        row(g1, IconView.LANG, "语言与输入方式", currentLangLabel(), new View.OnClickListener() {
+            public void onClick(View v) {
+                langDialog();
+            }
+        });
+        row(g1, IconView.THEME, "主题", Prefs.theme(SettingsActivity.this) + " · 可下载更多",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        themeDialog();
+                    }
+                });
+        row(g1, IconView.TUNE, "偏好设置",
+                "大小 " + Math.round(Prefs.scale(SettingsActivity.this) * 100) + "% · 高度 "
+                        + new String[]{"紧凑", "标准", "宽松"}[Prefs.rowSize(SettingsActivity.this)]
+                        + " · 振动 " + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        prefsDialog();
+                    }
+                });
+        row(g1, IconView.CHECK, "文字纠正",
+                "繁体 " + (Prefs.trad(SettingsActivity.this) ? "开" : "关")
+                        + " · 生僻字 " + (Prefs.rare(SettingsActivity.this) ? "开" : "关")
+                        + " · 联想 " + (Prefs.assoc(SettingsActivity.this) ? "开" : "关"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        correctDialog();
+                    }
+                });
+        row(g1, IconView.FONT, "字体", fontLabel(), new View.OnClickListener() {
+            public void onClick(View v) {
+                fontDialog();
+            }
+        });
+        list.addView(g1);
+
+        // 组 2：词库、剪贴板、表情
+        LinearLayout g2 = group();
+        row(g2, IconView.BOOK, "词典",
+                "用户词 " + Dict.get(this).userWords().size() + " 条 · 在线 40 个词库包",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        dictDialog();
+                    }
+                });
+        row(g2, IconView.CLIP, "剪贴板",
+                "最多 " + Prefs.clipMax(this) + " 条 · 自动保存"
+                        + (Prefs.autoClip(this) ? " 开" : " 关"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        clipDialog();
+                    }
+                });
+        row(g2, IconView.EMOJI, "表情符号",
+                EmojiStore.GROUPS.length + " 组 · 可搜索 · 顶栏表情键直接呼出",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        new AlertDialog.Builder(SettingsActivity.this,
+                                android.R.style.Theme_Material_Dialog_Alert)
+                                .setTitle("表情符号")
+                                .setMessage("目前收录 " + EmojiStore.get(SettingsActivity.this).size() + " 个表情，分 "
+                                        + EmojiStore.GROUPS.length + " 组：表情、人物、动物、食物、"
+                                        + "出行、活动、物品、符号、旗帜。\n\n输入框里点顶栏的表情键，再点底部「搜索」可按关键词找表情。")
+                                .setPositiveButton("知道了", null).show();
+                    }
+                });
+        list.addView(g2);
+
+        // 组 3：高级与关于
+        LinearLayout g3 = group();
+        row(g3, IconView.ADV, "高级", "下载诊断 · 检查更新 · 启用输入法",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        advancedDialog();
+                    }
+                });
+        row(g3, IconView.INFO, "关于", "v" + versionLabel() + " · 纯本地引擎 · 无广告",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        new AlertDialog.Builder(SettingsActivity.this,
+                                android.R.style.Theme_Material_Dialog_Alert)
+                                .setTitle("关于腕语输入法")
+                                .setMessage("版本 " + versionLabel() + "\n\n拼音词库 18 万条、表情 1900+、"
+                                        + "繁简转换、剪贴板、主题与字体下载。\n\n更新与字体、主题、语言包、"
+                                        + "词库均来自 GitHub 公开仓库，可离线使用核心输入。")
+                                .setPositiveButton("关闭", null).show();
+                    }
+                });
+        list.addView(g3);
+
+        TextView foot = new TextView(this);
+        foot.setText("仿 Gboard 设置结构：语言 · 主题 · 偏好 · 文字纠正 · 词典 · 剪贴板 · 高级");
+        foot.setTextColor(0xFF4E5665);
+        foot.setTextSize(7.5f);
+        foot.setGravity(Gravity.CENTER);
+        foot.setPadding(0, dp(8), 0, 0);
+        list.addView(foot);
+    }
+
+    private LinearLayout group() {
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0xFF1A1E25);
+        g.setCornerRadius(dp(14));
+        g.setStroke(dp(1), 0x12FFFFFF);
+        box.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        lp.topMargin = dp(6);
+        box.setLayoutParams(lp);
+        return box;
+    }
+
+    /** 一行：图标 + 标题/副标题 + 右侧箭头，行间细分割线（左缩进对齐文字）。 */
+    private void row(LinearLayout parent, int icon, String title, String sub, View.OnClickListener l) {
+        if (parent.getChildCount() > 0) {
+            View div = new View(this);
+            div.setBackgroundColor(0x10FFFFFF);
+            LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(
+                    ViewGroup.LayoutParams.MATCH_PARENT, Math.max(1, dp(0.6f)));
+            dlp.leftMargin = dp(38);
+            parent.addView(div, dlp);
+        }
+        LinearLayout line = new LinearLayout(this);
+        line.setOrientation(LinearLayout.HORIZONTAL);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        line.setPadding(dp(8), dp(7), dp(6), dp(7));
+        line.setClickable(true);
+        line.setBackground(ripple());
+        line.setOnClickListener(l);
+
+        FrameLayout badge = new FrameLayout(this);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        plp.rightMargin = dp(8);
+        badge.addView(new IconView(this, icon), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        line.addView(badge, plp);
+
+        LinearLayout texts = new LinearLayout(this);
+        texts.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(0xFFE9EEF6);
+        t.setTextSize(11.5f);
+        texts.addView(t);
+        if (sub != null && sub.length() > 0) {
+            TextView s = new TextView(this);
+            s.setText(sub);
+            s.setTextColor(0xFF79818F);
+            s.setTextSize(8);
+            s.setPadding(0, dp(1), 0, 0);
+            s.setMaxLines(2);
+            texts.addView(s);
+        }
+        line.addView(texts, new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+
+        IconView arrow = new IconView(this, IconView.CHEVRON);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        alp.leftMargin = dp(2);
+        line.addView(arrow, alp);
+
+        parent.addView(line, new LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private GradientDrawable ripple() {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0x00000000);
+        return g;
     }
 
     private String currentLangLabel() {
@@ -215,40 +356,204 @@ public class SettingsActivity extends Activity {
         return (it == null ? f : it.name) + " · 可更换";
     }
 
-    private GradientDrawable card() {
-        GradientDrawable g = new GradientDrawable();
-        g.setColor(0x16FFFFFF);
-        g.setCornerRadius(dp(9));
-        g.setStroke(dp(1), 0x14FFFFFF);
-        return g;
+    // ---------------- 二级设置页（仿 Gboard 的 Preferences / Text correction / Advanced） ----------------
+
+    private void prefsDialog() {
+        final String[] items = {
+                "键盘大小 · " + Math.round(Prefs.scale(this) * 100) + "%",
+                "键盘高度 · " + new String[]{"紧凑", "标准", "宽松"}[Prefs.rowSize(this)],
+                "按键振动 · " + (Prefs.vib(this) ? "已开启" : "已关闭")
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("偏好设置")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) scaleDialog();
+                        else if (w == 1) heightDialog();
+                        else {
+                            Prefs.setVib(SettingsActivity.this, !Prefs.vib(SettingsActivity.this));
+                            refreshRows();
+                            prefsDialog();
+                        }
+                    }
+                })
+                .setNegativeButton("返回", null).show();
     }
 
-    private void addRow(String title, String sub, View.OnClickListener l) {
-        LinearLayout box = new LinearLayout(this);
-        box.setOrientation(LinearLayout.VERTICAL);
-        box.setBackground(card());
-        box.setPadding(dp(10), dp(7), dp(10), dp(7));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.bottomMargin = dp(5);
-        box.setLayoutParams(lp);
-        box.setClickable(true);
-        box.setOnClickListener(l);
+    private void correctDialog() {
+        final String[] items = {
+                "繁体输出 · " + (Prefs.trad(this) ? "已开启" : "已关闭"),
+                "生僻字候选 · " + (Prefs.rare(this) ? "已开启" : "已关闭"),
+                "连续联想 · " + (Prefs.assoc(this) ? "已开启" : "已关闭")
+        };
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("文字纠正")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) Prefs.setTrad(SettingsActivity.this, !Prefs.trad(SettingsActivity.this));
+                        else if (w == 1) Prefs.setRare(SettingsActivity.this, !Prefs.rare(SettingsActivity.this));
+                        else Prefs.setAssoc(SettingsActivity.this, !Prefs.assoc(SettingsActivity.this));
+                        refreshRows();
+                        correctDialog();
+                    }
+                })
+                .setNegativeButton("返回", null).show();
+    }
 
-        TextView t = new TextView(this);
-        t.setText(title);
-        t.setTextColor(0xFFF2F5FA);
-        t.setTextSize(13);
-        box.addView(t);
+    private void advancedDialog() {
+        final String[] items = {"下载诊断", "检查更新 · 当前 v" + versionLabel(), "启用输入法", "返回输入"};
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("高级")
+                .setItems(items, new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (w == 0) diagnose();
+                        else if (w == 1) checkUpdate();
+                        else if (w == 2) showEnableGuide();
+                        else finish();
+                    }
+                })
+                .setNegativeButton("返回", null).show();
+    }
 
-        TextView s = new TextView(this);
-        s.setText(sub);
-        s.setTextColor(0xFF8A93A3);
-        s.setTextSize(9);
-        s.setPadding(0, dp(2), 0, 0);
-        box.addView(s);
+    private void showEnableGuide() {
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("启用腕语输入法")
+                .setMessage("1. 打开手表「设置」\n2. 进入「语言和输入法 / 输入法」\n3. 勾选「腕语输入法」\n"
+                        + "4. 在「当前输入法」中选择「腕语输入法」\n\n点击输入框即可弹出键盘。\n\n"
+                        + "收起键盘：键盘顶栏最左侧「▾」。")
+                .setPositiveButton("知道了", null).show();
+    }
 
-        list.addView(box);
+    // ---------------- 图标：纯 Canvas 矢量绘制，避免手表缺字变方框 ----------------
+
+    static final class IconView extends View {
+        static final int LANG = 0, THEME = 1, TUNE = 2, CHECK = 3, FONT = 4, BOOK = 5,
+                CLIP = 6, EMOJI = 7, ADV = 8, INFO = 9, BACK = 10, CHEVRON = 11;
+
+        private final int kind;
+        private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final Path path = new Path();
+
+        IconView(Context c, int kind) {
+            super(c);
+            this.kind = kind;
+            p.setStrokeCap(Paint.Cap.ROUND);
+            p.setStrokeJoin(Paint.Join.ROUND);
+        }
+
+        protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            float s = Math.min(w, h);
+            float cx = w / 2f, cy = h / 2f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(Math.max(1.2f, s * 0.075f));
+            p.setColor(kind == CHEVRON || kind == BACK ? 0xFF6B7280 : 0xFF9AA4B4);
+            switch (kind) {
+                case LANG: {
+                    cv.drawCircle(cx, cy, s * 0.34f, p);
+                    cv.drawOval(new RectF(cx - s * 0.16f, cy - s * 0.34f, cx + s * 0.16f, cy + s * 0.34f), p);
+                    cv.drawLine(cx - s * 0.34f, cy, cx + s * 0.34f, cy, p);
+                    break;
+                }
+                case THEME: {
+                    cv.drawCircle(cx, cy, s * 0.3f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    for (int i = 0; i < 5; i++) {
+                        double a = Math.PI * 2 * i / 5 - Math.PI / 2;
+                        cv.drawCircle(cx + (float) Math.cos(a) * s * 0.15f,
+                                cy + (float) Math.sin(a) * s * 0.15f, s * 0.045f, p);
+                    }
+                    break;
+                }
+                case TUNE: {
+                    cv.drawCircle(cx, cy, s * 0.2f, p);
+                    for (int i = 0; i < 8; i++) {
+                        double a = Math.PI * 2 * i / 8;
+                        float x1 = cx + (float) Math.cos(a) * s * 0.27f;
+                        float y1 = cy + (float) Math.sin(a) * s * 0.27f;
+                        float x2 = cx + (float) Math.cos(a) * s * 0.37f;
+                        float y2 = cy + (float) Math.sin(a) * s * 0.37f;
+                        cv.drawLine(x1, y1, x2, y2, p);
+                    }
+                    break;
+                }
+                case CHECK: {
+                    cv.drawLine(cx - s * 0.3f, cy + s * 0.02f, cx - s * 0.05f, cy + s * 0.26f, p);
+                    cv.drawLine(cx - s * 0.05f, cy + s * 0.26f, cx + s * 0.32f, cy - s * 0.24f, p);
+                    cv.drawLine(cx - s * 0.22f, cy + s * 0.36f, cx + s * 0.22f, cy + s * 0.36f, p);
+                    break;
+                }
+                case FONT: {
+                    p.setStyle(Paint.Style.FILL);
+                    p.setTextAlign(Paint.Align.CENTER);
+                    p.setTextSize(s * 0.62f);
+                    p.setColor(0xFF9AA4B4);
+                    cv.drawText("A", cx, cy + s * 0.22f, p);
+                    break;
+                }
+                case BOOK: {
+                    path.reset();
+                    path.moveTo(cx - s * 0.3f, cy - s * 0.26f);
+                    path.lineTo(cx - s * 0.3f, cy + s * 0.28f);
+                    path.lineTo(cx, cy + s * 0.18f);
+                    path.lineTo(cx + s * 0.3f, cy + s * 0.28f);
+                    path.lineTo(cx + s * 0.3f, cy - s * 0.26f);
+                    path.lineTo(cx, cy - s * 0.16f);
+                    path.close();
+                    cv.drawPath(path, p);
+                    cv.drawLine(cx, cy - s * 0.16f, cx, cy + s * 0.18f, p);
+                    break;
+                }
+                case CLIP: {
+                    cv.drawRoundRect(new RectF(cx - s * 0.24f, cy - s * 0.28f,
+                            cx + s * 0.24f, cy + s * 0.32f), s * 0.08f, s * 0.08f, p);
+                    cv.drawRoundRect(new RectF(cx - s * 0.1f, cy - s * 0.36f,
+                            cx + s * 0.1f, cy - s * 0.2f), s * 0.04f, s * 0.04f, p);
+                    break;
+                }
+                case EMOJI: {
+                    cv.drawCircle(cx, cy, s * 0.32f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    cv.drawCircle(cx - s * 0.12f, cy - s * 0.08f, s * 0.04f, p);
+                    cv.drawCircle(cx + s * 0.12f, cy - s * 0.08f, s * 0.04f, p);
+                    p.setStyle(Paint.Style.STROKE);
+                    RectF m = new RectF(cx - s * 0.15f, cy - s * 0.02f, cx + s * 0.15f, cy + s * 0.18f);
+                    cv.drawArc(m, 20, 140, false, p);
+                    break;
+                }
+                case ADV: {
+                    float[] ys = {cy - s * 0.22f, cy, cy + s * 0.22f};
+                    float[] xs = {cx - s * 0.1f, cx + s * 0.12f, cx - s * 0.04f};
+                    for (int i = 0; i < 3; i++) {
+                        cv.drawLine(cx - s * 0.32f, ys[i], cx + s * 0.32f, ys[i], p);
+                        p.setStyle(Paint.Style.FILL);
+                        cv.drawCircle(xs[i], ys[i], s * 0.06f, p);
+                        p.setStyle(Paint.Style.STROKE);
+                    }
+                    break;
+                }
+                case INFO: {
+                    cv.drawCircle(cx, cy, s * 0.32f, p);
+                    p.setStyle(Paint.Style.FILL);
+                    cv.drawCircle(cx, cy - s * 0.13f, s * 0.045f, p);
+                    cv.drawRoundRect(new RectF(cx - s * 0.035f, cy - s * 0.02f,
+                            cx + s * 0.035f, cy + s * 0.2f), s * 0.03f, s * 0.03f, p);
+                    break;
+                }
+                case BACK: {
+                    cv.drawLine(cx - s * 0.18f, cy, cx + s * 0.22f, cy, p);
+                    cv.drawLine(cx - s * 0.18f, cy, cx + s * 0.02f, cy - s * 0.2f, p);
+                    cv.drawLine(cx - s * 0.18f, cy, cx + s * 0.02f, cy + s * 0.2f, p);
+                    break;
+                }
+                case CHEVRON:
+                default: {
+                    cv.drawLine(cx - s * 0.1f, cy - s * 0.22f, cx + s * 0.14f, cy, p);
+                    cv.drawLine(cx + s * 0.14f, cy, cx - s * 0.1f, cy + s * 0.22f, p);
+                    break;
+                }
+            }
+        }
     }
 
     private void scaleDialog() {
