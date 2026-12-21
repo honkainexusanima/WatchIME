@@ -4,9 +4,11 @@ import android.content.Context;
 import android.util.Log;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.util.ArrayList;
@@ -233,7 +235,13 @@ public final class Dict {
         loadCharPy();
         loadCharRank();
         ArrayList<Row> rows = new ArrayList<Row>(190000);
-        readIdx(Net.gzipReader(ctx, "py.idx.gz"), rows);
+        byte[] idx = readGz("py.idx.gz");
+        if (idx.length > 2 && idx[0] == 'W' && idx[1] == '1') {
+            readIdxBin(idx, rows);
+        } else {
+            readIdx(new BufferedReader(new InputStreamReader(
+                    new java.io.ByteArrayInputStream(idx), "UTF-8"), 16384), rows);
+        }
 
         // 可选扩展词库：files/packs/*.idx.gz
         File[] packs = new File(ctx.getFilesDir(), "packs").listFiles();
@@ -258,7 +266,9 @@ public final class Dict {
         for (HashMap.Entry<Integer, String> e : charPy.entrySet()) {
             int cp = e.getKey();
             if (have.contains(cp)) continue;
-            rows.add(new Row(e.getValue(), new String(Character.toChars(cp)), 0, true));
+            // 常用字表里有的字，词频交给 calibrateChars 按排名算；表外的算生僻字
+            boolean inRank = charRank.containsKey(Integer.valueOf(cp));
+            rows.add(new Row(e.getValue(), new String(Character.toChars(cp)), 0, !inRank));
         }
 
         // 多音字：把其它读音也补成单字条目。有的字只在一个读音下收进了词条，
@@ -424,6 +434,76 @@ public final class Dict {
         return sb.length() > 0 ? sb.toString() : null;
     }
 
+    /** 极简二进制读取器。 */
+    private static final class Bin {
+        final byte[] b;
+        int p;
+
+        Bin(byte[] b, int p) {
+            this.b = b;
+            this.p = p;
+        }
+
+        int u8() {
+            return b[p++] & 0xff;
+        }
+
+        int var() {
+            int r = 0, sh = 0;
+            while (true) {
+                int c = b[p++] & 0xff;
+                r |= (c & 0x7f) << sh;
+                if ((c & 0x80) == 0) return r;
+                sh += 7;
+            }
+        }
+
+        String utf8(int n) throws Exception {
+            String s = new String(b, p, n, "UTF-8");
+            p += n;
+            return s;
+        }
+    }
+
+    /** 新格式词表：字符表 + 前缀压缩的词 + 常用字表以外单字的词频。 */
+    private void readIdxBin(byte[] all, ArrayList<Row> out) throws Exception {
+        Bin in = new Bin(all, 2);
+        String table = in.utf8(in.var());
+        int nc = table.codePointCount(0, table.length());
+        int[] cps = new int[nc];
+        int ci = 0;
+        for (int i = 0; i < table.length(); ) {
+            int cp = table.codePointAt(i);
+            cps[ci++] = cp;
+            i += Character.charCount(cp);
+        }
+        int nw = in.var();
+        int[] prev = new int[16];
+        for (int w = 0; w < nw; w++) {
+            int pre = in.u8();
+            int suf = in.u8();
+            int[] cur = new int[pre + suf];
+            for (int i = 0; i < pre; i++) cur[i] = prev[i];
+            for (int i = 0; i < suf; i++) cur[pre + i] = cps[in.var()];
+            int f = in.var();
+            StringBuilder sb = new StringBuilder(cur.length);
+            for (int i = 0; i < cur.length; i++) sb.appendCodePoint(cur[i]);
+            String w2 = sb.toString();
+            String p = pinyinOf(w2);
+            if (p.length() > 0) out.add(new Row(p, w2, f, false));
+            prev = cur;
+        }
+        int ns = in.var();
+        int cp = 0;
+        for (int i = 0; i < ns; i++) {
+            cp += in.var();
+            int f = in.var();
+            String py = charPy.get(Integer.valueOf(cp));
+            if (py == null) continue;
+            out.add(new Row(py, new String(Character.toChars(cp)), f, f <= 0));
+        }
+    }
+
     private void readIdx(BufferedReader br, ArrayList<Row> out) throws Exception {
         String line;
         while ((line = br.readLine()) != null) {
@@ -469,9 +549,45 @@ public final class Dict {
         }
     }
 
-    private void loadCharPy() {
+    /** 把 gzip 资源整块读出来。 */
+    private byte[] readGz(String name) throws Exception {
+        InputStream in = new GZIPInputStream(ctx.getAssets().open(name), 16384);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(1 << 18);
+        byte[] buf = new byte[8192];
+        int n;
+        while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+        in.close();
+        return out.toByteArray();
+    }
+
+    private void loadCharPyBin() {
         try {
-            BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("charpy.txt"), "UTF-8"));
+            byte[] all = readGz("charpy.bin.gz");
+            if (all.length < 4 || all[0] != 'C' || all[1] != '1') return;
+            Bin in = new Bin(all, 2);
+            int np = in.var();
+            String[] py = new String[np];
+            for (int i = 0; i < np; i++) py[i] = in.utf8(in.u8());
+            int cp = 0;
+            while (in.p < all.length) {
+                cp += in.var();
+                int pi = in.var();
+                if (pi >= 0 && pi < np) charPy.put(Integer.valueOf(cp), py[pi]);
+            }
+        } catch (Exception e) {
+            Log.w(TAG, "charpy.bin", e);
+        }
+    }
+
+    private void loadCharPy() {
+        loadCharPyBin();
+        if (charPy.size() > 0) {
+            loadCharPyAlt();
+            loadWordPy();
+            return;
+        }
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("charpy.txt")  /* 已改用 charpy.bin.gz，这里只作兜底 */, "UTF-8"));
             String line;
             while ((line = br.readLine()) != null) {
                 int t = line.indexOf('\t');
@@ -481,6 +597,11 @@ public final class Dict {
         } catch (Exception e) {
             Log.w(TAG, "charpy", e);
         }
+        loadCharPyAlt();
+        loadWordPy();
+    }
+
+    private void loadCharPyAlt() {
         try {
             BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("charpy2.txt"), "UTF-8"));
             String line;
@@ -493,6 +614,9 @@ public final class Dict {
         } catch (Exception e) {
             Log.w(TAG, "charpy2", e);
         }
+    }
+
+    private void loadWordPy() {
         try {
             BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("wordpy.txt"), "UTF-8"));
             String line;

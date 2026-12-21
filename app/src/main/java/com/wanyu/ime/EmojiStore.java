@@ -31,11 +31,12 @@ public final class EmojiStore {
         ArrayList<String> b = new ArrayList<String>();
         ArrayList<String> d = new ArrayList<String>();
         ArrayList<Integer> e = new ArrayList<Integer>();
+        dict = Dict.get(c);
         try {
             BufferedReader br = new BufferedReader(new InputStreamReader(c.getAssets().open("emoji.txt"), "UTF-8"));
             String line;
             while ((line = br.readLine()) != null) {
-                String[] p = line.split("\t", 4);
+                String[] p = line.split("\t", 5);
                 if (p.length < 4) continue;
                 int g;
                 try {
@@ -43,10 +44,20 @@ public final class EmojiStore {
                 } catch (Exception ex) {
                     continue;
                 }
+                String body;
+                String en;
+                if (p.length == 5) {
+                    // 拼音串没存，按关键词现算：p[2] + 拼音 + p[3]
+                    body = p[2] + py(head(p[2])) + p[3];
+                    en = p[4];
+                } else {
+                    body = p[2];
+                    en = p[3];
+                }
                 a.add(p[0]);
                 e.add(g);
-                b.add((p[2] + " " + p[3]).toLowerCase());
-                d.add(p[3]);
+                b.add((body + " " + en).toLowerCase());
+                d.add(en);
             }
             br.close();
         } catch (Exception ex) {
@@ -57,6 +68,25 @@ public final class EmojiStore {
         name = d.toArray(new String[0]);
         grp = new int[e.size()];
         for (int i = 0; i < grp.length; i++) grp[i] = e.get(i);
+    }
+
+    private static Dict dict;
+
+    /** 关键词里的汉字，用来现算拼音。 */
+    private static String head(String s) {
+        StringBuilder sb = new StringBuilder(16);
+        for (int i = 0; i < s.length(); ) {
+            int cp = s.codePointAt(i);
+            if (cp > 0x2e80) sb.appendCodePoint(cp);
+            i += Character.charCount(cp);
+        }
+        return sb.toString();
+    }
+
+    private static String py(String s) {
+        if (s.length() == 0) return "";
+        String p = dict.pinyinOf(s);
+        return p == null ? "" : p;
     }
 
     public int size() {

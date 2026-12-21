@@ -20,14 +20,22 @@ def word_py(w):
 
 def main():
     charpy = {}
-    for line in open(os.path.join(ASSETS, 'charpy.txt'), encoding='utf-8'):
+    src = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'charpy.txt')
+    if not os.path.exists(src):
+        src = os.path.join(ASSETS, 'charpy.txt')
+    for line in open(src, encoding='utf-8'):
         line = line.rstrip('\n')
         if '\t' not in line: continue
         ch, py = line.split('\t', 1)
         charpy[ch] = py.strip()
     words = []
-    with gzip.open(os.path.join(ASSETS, 'py.idx.gz'), 'rt', encoding='utf-8') as f:
-        for line in f:
+    idxsrc = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'py.idx.txt')
+    if os.path.exists(idxsrc):
+        lines = open(idxsrc, encoding='utf-8')
+    else:
+        lines = gzip.open(os.path.join(ASSETS, 'py.idx.gz'), 'rt', encoding='utf-8')
+    if True:
+        for line in lines:
             line = line.rstrip('\n')
             if '\t' not in line: continue
             w, fr = line.split('\t', 1)

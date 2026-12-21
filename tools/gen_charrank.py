@@ -13,7 +13,7 @@ from opencc import OpenCC
 from wordfreq import zipf_frequency
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-CHARS = os.path.join(ROOT, "app/src/main/assets/charpy.txt")
+CHARS = os.path.join(ROOT, "tools/data/charpy.txt")
 OUT = os.path.join(ROOT, "app/src/main/assets/charrank.txt")
 LIMIT = 3500
 

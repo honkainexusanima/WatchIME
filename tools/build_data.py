@@ -142,7 +142,7 @@ print('词条', len(final), '常用', sum(1 for r in final if not r[3]), '生僻
 print('py.idx.gz', round(os.path.getsize(idx_path + '.gz') / 1e6, 2), 'MB')
 
 # 单字拼音表（供用户词/剪贴板加词计算拼音）
-with open(os.path.join(ASSETS, 'charpy.txt'), 'w', encoding='utf-8') as f:
+with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'data', 'charpy.txt'), 'w', encoding='utf-8') as f:
     for c, py in sorted(char_py.items()):
         f.write('%s\t%s\n' % (c, py))
 
