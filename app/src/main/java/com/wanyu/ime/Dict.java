@@ -104,6 +104,63 @@ public final class Dict {
     }
 
     /** 一行索引：词 + 词频。拼音在加载时由 charpy 全表现算，节省包体。 */
+    /** 词库里个别常用词频次明显偏低（你好 725、输入法 19），这里给一个下限，别被同音字串压下去。 */
+    private static final String BUMP = "你好 120000 谢谢 90000 再见 60000 对不起 45000 没关系 35000 "
+            + "请 80000 请问 30000 我们 98000 你们 60000 他们 55000 什么 90000 怎么 70000 为什么 45000 "
+            + "就是 80000 不是 70000 没有 85000 可以 75000 知道 65000 觉得 40000 时候 70000 "
+            + "现在 70000 今天 60000 明天 50000 昨天 40000 手机 70000 电脑 45000 输入法 35000 键盘 20000 "
+            + "微信 55000 电话 50000 号码 3000 东西 45000 事情 40000 问题 70000 帮忙 25000 "
+            + "学习 40000 工作 65000 学校 40000 老师 35000 学生 35000 朋友 45000 家里 35000 "
+            + "吃饭 35000 睡觉 30000 上班 30000 下班 25000 回家 40000 医院 30000 多少钱 25000 "
+            + "好吃 25000 好看 25000 开心 20000 高兴 25000 喜欢 35000 想要 30000 需要 45000";
+
+    /** 词库里缺的常用搭配，补成词条，连打和简拼才有整词可用。 */
+    private static final String ADD = "我想 90000 我要 80000 我是 70000 我在 60000 我不 60000 "
+            + "我有 50000 我知道 50000 我觉得 45000 我想去 35000 我要去 30000 你去 30000 "
+            + "你是 30000 你可以 30000 你能 25000 你来 20000 我们一起 25000 你好吗 40000 "
+            + "谢谢你 30000 早上好 20000 晚安 15000 我没事 12000 好不好 20000 是不是 30000 "
+            + "在哪里 20000 干什么 25000 怎么办 25000 多少钱 25000 几点 15000 可以吗 20000";
+
+    private void addCommon(ArrayList<Row> rows) {
+        HashSet<String> have = new HashSet<String>();
+        for (int i = 0; i < rows.size(); i++) have.add(rows.get(i).w);
+        String[] p = ADD.split(" ");
+        for (int i = 0; i + 1 < p.length; i += 2) {
+            String w = p[i];
+            if (have.contains(w)) continue;
+            String py = pinyinOf(w);
+            if (py.length() == 0) continue;
+            int f;
+            try {
+                f = Integer.parseInt(p[i + 1]);
+            } catch (Exception e) {
+                continue;
+            }
+            rows.add(new Row(py, w, f, false));
+            have.add(w);
+        }
+    }
+
+    private void bumpCommon(ArrayList<Row> rows) {
+        HashMap<String, Integer> m = new HashMap<String, Integer>();
+        String[] p = BUMP.split(" ");
+        for (int i = 0; i + 1 < p.length; i += 2) {
+            try {
+                m.put(p[i], Integer.valueOf(Integer.parseInt(p[i + 1])));
+            } catch (Exception e) {
+                // 忽略写坏的一条
+            }
+        }
+        if (m.isEmpty()) return;
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            Integer want = m.get(r.w);
+            if (want == null || r.r) continue;
+            if (r.f >= want.intValue()) continue;
+            rows.set(i, new Row(r.p, r.w, want.intValue(), r.r));
+        }
+    }
+
     private static final class Row {
         final String p;
         final String w;
@@ -160,6 +217,8 @@ public final class Dict {
             rows.add(new Row(e.getValue(), new String(Character.toChars(cp)), 0, true));
         }
 
+        addCommon(rows);
+        bumpCommon(rows);
         Collections.sort(rows, CMP);
         int n = rows.size();
         py = new String[n];
@@ -462,10 +521,16 @@ public final class Dict {
     private static final class Cand {
         final String t;
         final int f;
+        final double pen;
 
         Cand(String t, int f) {
+            this(t, f, 0.0);
+        }
+
+        Cand(String t, int f, double pen) {
             this.t = t;
             this.f = f;
+            this.pen = pen;
         }
     }
 
@@ -516,10 +581,12 @@ public final class Dict {
         for (int i = n - 1; i >= 0; i--) {
             for (int l = 1; l <= 8 && i + l <= n; l++) {
                 if (sc[i + l] == NEG) continue;
-                ArrayList<Cand> cs = segCands(input.substring(i, i + l), rareOn, 3);
+                String sub = input.substring(i, i + l);
+                // 混拼：nhao 的 n 只给声母，后面的 hao 仍是整音节
+                ArrayList<Cand> cs = l == 1 ? oneLetterCands(sub, rareOn) : segCands(sub, rareOn, 3);
                 if (cs.isEmpty()) continue;
                 Cand c = cs.get(0);
-                double v = Math.log(c.f + 1) - segCost(c.t) + sc[i + l];
+                double v = Math.log(c.f + 1) - segCost(c.t) - c.pen + sc[i + l];
                 if (v > sc[i]) {
                     sc[i] = v;
                     cut[i] = l;
@@ -532,7 +599,8 @@ public final class Dict {
         while (p < n) {
             int l = cut[p];
             if (l <= 0) return;
-            ArrayList<Cand> cs = segCands(input.substring(p, p + l), rareOn, 3);
+            String sub = input.substring(p, p + l);
+            ArrayList<Cand> cs = l == 1 ? oneLetterCands(sub, rareOn) : segCands(sub, rareOn, 3);
             if (cs.isEmpty()) return;
             groups.add(cs);
             p += l;
@@ -547,9 +615,9 @@ public final class Dict {
             ArrayList<Double> ns = new ArrayList<Double>(18);
             ArrayList<Cand> cs = groups.get(g);
             for (int i = 0; i < texts.size(); i++) {
-                for (int j = 0; j < cs.size() && j < 3; j++) {
+                for (int j = 0; j < cs.size() && j < 6; j++) {
                     nt.add(texts.get(i) + cs.get(j).t);
-                    ns.add(scores.get(i) + Math.log(cs.get(j).f + 1) - segCost(cs.get(j).t));
+                    ns.add(scores.get(i) + Math.log(cs.get(j).f + 1) - segCost(cs.get(j).t) - cs.get(j).pen);
                 }
             }
             Integer[] order = new Integer[nt.size()];
@@ -569,21 +637,110 @@ public final class Dict {
                 scores.add(ns.get(order[i]));
             }
         }
-        // 整句优先：最长的那条组合结果排第一，长拼音一眼就能看到整句
-        String best = null;
-        for (int i = 0; i < texts.size() && i < 6; i++) {
+        // 成词加权：组合结果本身是词库里的词，就按整词词频重新给分（你好 压过 年好）
+        int m = texts.size();
+        final double[] fin = new double[m];
+        for (int i = 0; i < m; i++) {
             String t = texts.get(i);
+            fin[i] = scores.get(i).doubleValue();
+            int wf = wordFreq(t);
+            if (wf > 0) {
+                double ws = Math.log(wf + 1) - segCost(t) + 2.0;
+                if (ws > fin[i]) fin[i] = ws;
+            }
+        }
+        Integer[] ord = new Integer[m];
+        for (int i = 0; i < m; i++) ord[i] = Integer.valueOf(i);
+        java.util.Arrays.sort(ord, new java.util.Comparator<Integer>() {
+            public int compare(Integer a, Integer b) {
+                return Double.compare(fin[b.intValue()], fin[a.intValue()]);
+            }
+        });
+        // 整句优先：最长的那条排第一，长拼音一眼就能看到整句
+        int best = -1;
+        for (int k = 0; k < m; k++) {
+            String t = texts.get(ord[k]);
             if (t.length() == 0) continue;
-            if (best == null || t.length() > best.length()) best = t;
+            if (best < 0 || t.length() > texts.get(best).length()) best = ord[k];
         }
         int ins = 0;
-        if (best != null && !out.contains(best)) out.add(ins++, best);
-        for (int i = 0; i < texts.size() && i < 6; i++) {
-            String t = texts.get(i);
+        if (best >= 0 && !out.contains(texts.get(best))) out.add(ins++, texts.get(best));
+        for (int k = 0; k < m && ins < 6; k++) {
+            String t = texts.get(ord[k]);
             if (t.length() == 0 || out.contains(t)) continue;
-            if (ins > 48) break;
             out.add(ins++, t);
         }
+    }
+
+    /** 单字母段：整音节命中的字（哦、嗯）和声母命中的字一起给，声母的带罚分。 */
+    private ArrayList<Cand> oneLetterCands(String letter, boolean rareOn) {
+        final double initPen = 1.5;
+        ArrayList<Cand> r = new ArrayList<Cand>(8);
+        ArrayList<Cand> exact = segCands(letter, rareOn, 3);
+        for (int i = 0; i < exact.size(); i++) {
+            Cand c = exact.get(i);
+            boolean dup = false;
+            for (int k = 0; k < r.size(); k++) {
+                if (r.get(k).t.equals(c.t)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) r.add(c);
+        }
+        ArrayList<Cand> ini = initialCands(letter, rareOn, 4);
+        for (int i = 0; i < ini.size(); i++) {
+            Cand c = ini.get(i);
+            boolean dup = false;
+            for (int k = 0; k < r.size(); k++) {
+                if (r.get(k).t.equals(c.t)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) r.add(new Cand(c.t, c.f, initPen));
+        }
+        return r;
+    }
+
+    /** 词库里这个写的词频，没有就 -1。 */
+    private int wordFreq(String text) {
+        String p = pinyinOf(text);
+        if (p.length() == 0) return -1;
+        int lo = lowerBound(p);
+        for (int i = lo; i < py.length && py[i].equals(p); i++) {
+            if (word[i].equals(text)) return freq[i];
+        }
+        return -1;
+    }
+
+    /** 单字母段：拼音以该字母开头的单字，按词频取前几个，供混拼 nhao → 你好。 */
+    private ArrayList<Cand> initialCands(String letter, boolean rareOn, int max) {
+        ArrayList<Cand> r = new ArrayList<Cand>(max);
+        if (letter == null || letter.length() != 1) return r;
+        int lo = lowerBound(letter);
+        int hi = lo;
+        while (hi < py.length && py[hi].startsWith(letter)) hi++;
+        int[] best = new int[max];
+        int nb = 0;
+        for (int i = lo; i < hi; i++) {
+            if (freq[i] <= 0) continue;
+            if (rare[i] && !rareOn) continue;
+            if (word[i].length() != 1) continue;
+            nb = topInsert(best, nb, i);
+        }
+        for (int i = 0; i < nb; i++) {
+            Cand c = new Cand(word[best[i]], freq[best[i]]);
+            boolean dup = false;
+            for (int k = 0; k < r.size(); k++) {
+                if (r.get(k).t.equals(c.t)) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) r.add(c);
+        }
+        return r;
     }
 
     private ArrayList<String> singleChars(String syllable, boolean rareOn, int max) {
