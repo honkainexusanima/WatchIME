@@ -51,12 +51,16 @@ public final class UpdateChecker {
                 App.JSD + "update.json",
                 App.RAW + "update.json?t=" + System.currentTimeMillis()
         };
+        // 几个源都可能被缓存住，取回来都解析一遍，挑 versionCode 最大的
+        int bestCode = -1;
         for (int i = 0; i < urls.length; i++) {
             try {
                 String t = fetch(urls[i], "application/vnd.github.raw+json");
-                if (t != null && t.trim().startsWith("{")) {
+                if (t == null || !t.trim().startsWith("{")) continue;
+                int code = new JSONObject(t).optInt("versionCode", 0);
+                if (code > bestCode) {
+                    bestCode = code;
                     body = t;
-                    break;
                 }
             } catch (Exception e) {
                 if (first == null) first = e;
