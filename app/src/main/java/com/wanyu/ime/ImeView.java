@@ -173,12 +173,11 @@ public class ImeView extends View {
         int avail = MeasureSpec.getSize(hSpec);
         if (avail <= 0) avail = (int) dp(320);
         float scale = Prefs.scale(ctx);
-        if (scale < 0.7f) scale = 0.7f;
-        if (scale > 1.35f) scale = 1.35f;
-        float rf = 1f;
-        int rs = Prefs.rowSize(ctx);
-        if (rs == 0) rf = 0.88f;
-        if (rs == 2) rf = 1.1f;
+        if (scale < 0.6f) scale = 0.6f;
+        if (scale > 1.45f) scale = 1.45f;
+        float rf = Prefs.heightScale(ctx);
+        if (rf < 0.7f) rf = 0.7f;
+        if (rf > 1.3f) rf = 1.3f;
         topH = dp(23);
         candH = dp(29);
         rowH = dp(30) * scale * rf;

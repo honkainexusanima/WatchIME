@@ -26,6 +26,7 @@ import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -177,8 +178,7 @@ public class SettingsActivity extends Activity {
                 });
         row(g1, IconView.TUNE, "偏好设置",
                 "大小 " + Math.round(Prefs.scale(SettingsActivity.this) * 100) + "%，高度 "
-                        + new String[]{"紧凑", "标准", "宽松"}[Prefs.rowSize(SettingsActivity.this)]
-                        + "，振动 " + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
+                        + Math.round(Prefs.heightScale(SettingsActivity.this) * 100) + "%，振动 " + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         prefsDialog();
@@ -346,7 +346,7 @@ public class SettingsActivity extends Activity {
     private void prefsDialog() {
         final String[] items = {
                 "键盘大小 · " + Math.round(Prefs.scale(this) * 100) + "%",
-                "键盘高度 · " + new String[]{"紧凑", "标准", "宽松"}[Prefs.rowSize(this)],
+                "键盘高度 · " + Math.round(Prefs.heightScale(this) * 100) + "%",
                 "按键振动 · " + (Prefs.vib(this) ? "已开启" : "已关闭")
         };
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
@@ -539,33 +539,128 @@ public class SettingsActivity extends Activity {
         }
     }
 
-    private void scaleDialog() {
-        final String[] items = {"很小 70%", "小 85%", "标准 100%", "大 115%", "很大 130%"};
-        final float[] vals = {0.7f, 0.85f, 1f, 1.15f, 1.3f};
-        int sel = 2;
-        for (int i = 0; i < vals.length; i++) if (Math.abs(vals[i] - Prefs.scale(this)) < 0.01f) sel = i;
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("键盘大小")
-                .setSingleChoiceItems(items, sel, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        Prefs.setScale(SettingsActivity.this, vals[which]);
-                        d.dismiss();
-                        refreshRows();
+    /** 数值设置统一走滑块，1% 或 1 条就是最小一格。 */
+    private interface NumSink {
+        void set(int v);
+    }
+
+    private void numDialog(String title, final int min, final int max, int cur,
+                           final String suffix, final NumSink sink) {
+        final int[] val = {Math.max(min, Math.min(max, cur))};
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(10), dp(8), 0);
+
+        final TextView tv = new TextView(this);
+        tv.setTextSize(18);
+        tv.setTextColor(0xFFF3F6FA);
+        tv.setGravity(Gravity.CENTER);
+        tv.setText(val[0] + suffix + "   " + min + "–" + max);
+        box.addView(tv);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        final SeekBar sb = new SeekBar(this);
+        sb.setMax(max - min);
+        sb.setProgress(val[0] - min);
+        bar.addView(stepButton("－", sb, -1));
+        bar.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(stepButton("＋", sb, 1));
+        box.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                val[0] = min + p;
+                tv.setText(val[0] + suffix + "   " + min + "–" + max);
+                sink.set(val[0]);
+            }
+
+            public void onStartTrackingTouch(SeekBar s) {}
+
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+
+        AlertDialog d = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(title)
+                .setView(box)
+                .setPositiveButton("完成", null)
+                .create();
+        d.setOnDismissListener(new DialogInterface.OnDismissListener() {
+            public void onDismiss(DialogInterface di) {
+                refreshRows();
+            }
+        });
+        d.show();
+    }
+
+    /** 两侧的微调键：点一下走一格，按住连续走。 */
+    private View stepButton(String text, final SeekBar sb, final int delta) {
+        final TextView b = new TextView(this);
+        b.setText(text);
+        b.setTextSize(20);
+        b.setGravity(Gravity.CENTER);
+        b.setTextColor(0xFFF3F6FA);
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(0xFF2C3444);
+        g.setCornerRadius(dp(8));
+        b.setBackground(g);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(34), dp(34));
+        lp.setMargins(dp(2), 0, dp(2), 0);
+        b.setLayoutParams(lp);
+        b.setClickable(true);
+        b.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) {
+                move(sb, delta);
+            }
+        });
+        b.setOnLongClickListener(new View.OnLongClickListener() {
+            public boolean onLongClick(final View v) {
+                final Runnable[] r = new Runnable[1];
+                r[0] = new Runnable() {
+                    public void run() {
+                        if (!v.isPressed()) return;
+                        move(sb, delta);
+                        ui.postDelayed(this, 70);
                     }
-                }).show();
+                };
+                ui.postDelayed(r[0], 200);
+                return true;
+            }
+        });
+        return b;
+    }
+
+    private void move(SeekBar sb, int delta) {
+        int p = sb.getProgress() + delta;
+        if (p < 0) p = 0;
+        if (p > sb.getMax()) p = sb.getMax();
+        sb.setProgress(p);
+    }
+
+    private void scaleDialog() {
+        numDialog("键盘大小", 60, 145, Math.round(Prefs.scale(this) * 100), "%", new NumSink() {
+            public void set(int v) {
+                Prefs.setScale(SettingsActivity.this, v / 100f);
+            }
+        });
     }
 
     private void heightDialog() {
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("键盘高度")
-                .setSingleChoiceItems(new String[]{"紧凑", "标准", "宽松"}, Prefs.rowSize(this),
-                        new DialogInterface.OnClickListener() {
-                            public void onClick(DialogInterface d, int which) {
-                                Prefs.setRowSize(SettingsActivity.this, which);
-                                d.dismiss();
-                                refreshRows();
-                            }
-                        }).show();
+        numDialog("键盘高度", 70, 130, Math.round(Prefs.heightScale(this) * 100), "%", new NumSink() {
+            public void set(int v) {
+                Prefs.setHeightScale(SettingsActivity.this, v / 100f);
+            }
+        });
+    }
+
+    private void clipMaxDialog() {
+        numDialog("剪贴板条数", 5, 200, Prefs.clipMax(this), " 条", new NumSink() {
+            public void set(int v) {
+                Prefs.setClipMax(SettingsActivity.this, v);
+            }
+        });
     }
 
     private void langDialog() {
@@ -977,15 +1072,8 @@ public class SettingsActivity extends Activity {
                 .setItems(items, new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int which) {
                         if (which == 0) {
-                            final String[] opts = {"10", "20", "30", "50", "100"};
-                            new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
-                                    .setTitle("条数上限")
-                                    .setItems(opts, new DialogInterface.OnClickListener() {
-                                        public void onClick(DialogInterface d2, int w) {
-                                            Prefs.setClipMax(SettingsActivity.this, Integer.parseInt(opts[w]));
-                                            refreshRows();
-                                        }
-                                    }).show();
+                            clipMaxDialog();
+                            d.dismiss();
                         } else if (which == 1) {
                             Prefs.setAutoClip(SettingsActivity.this, !Prefs.autoClip(SettingsActivity.this));
                             refreshRows();

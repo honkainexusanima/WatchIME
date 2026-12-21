@@ -17,13 +17,28 @@ public final class Prefs {
         sp(c).edit().putFloat("scale", v).apply();
     }
 
-    /** 0 紧凑 1 标准 2 宽松 */
+    /** 0 紧凑 1 标准 2 宽松（旧的三档设置，只用于把老设置迁移成连续值） */
     public static int rowSize(Context c) {
         return sp(c).getInt("rowsize", 1);
     }
 
     public static void setRowSize(Context c, int v) {
         sp(c).edit().putInt("rowsize", v).apply();
+    }
+
+    /** 行高倍率，0.70–1.30 连续可调，默认 1.0。 */
+    public static float heightScale(Context c) {
+        SharedPreferences s = sp(c);
+        float v = s.getFloat("hscale", -1f);
+        if (v < 0f) {
+            int rs = s.getInt("rowsize", 1);
+            v = rs == 0 ? 0.88f : (rs == 2 ? 1.10f : 1f);
+        }
+        return v;
+    }
+
+    public static void setHeightScale(Context c, float v) {
+        sp(c).edit().putFloat("hscale", v).apply();
     }
 
     public static boolean trad(Context c) {
