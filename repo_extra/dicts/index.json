@@ -17,6 +17,60 @@
    "file": "names.txt",
    "size": 72007,
    "sha256": "8533174285156d9760bce6eb5746fb4e6a4900671d8f3b653eeaac53f86a0d81"
+  },
+  {
+   "name": "古诗文",
+   "file": "gushi.txt",
+   "size": 8583,
+   "sha256": "540b7980fc1f4f463b774e0a27fc80ccca12999ad2080ffc68c664ad49a65ff2"
+  },
+  {
+   "name": "时政热词",
+   "file": "shizheng.txt",
+   "size": 4665,
+   "sha256": "4fae848808955169a5c2819e0af9c1d08eb223e459b161a31065d51acdbc2407"
+  },
+  {
+   "name": "历史词库",
+   "file": "lishi.txt",
+   "size": 3170,
+   "sha256": "2f97bd83bb892574282cea3c3b689626b68e60b13fcff45783aba2f38f00549b"
+  },
+  {
+   "name": "政治词库",
+   "file": "zhengzhi.txt",
+   "size": 3512,
+   "sha256": "276a915bef8e2f24e11e21c02ad809fd6f1f5e3e15f01d6839d6794635c3dd6b"
+  },
+  {
+   "name": "地理词库",
+   "file": "dili.txt",
+   "size": 4878,
+   "sha256": "19ee57912f2b55858dd2c35f0d239eca7baec364e37d3316706486d51d413885"
+  },
+  {
+   "name": "物理词库",
+   "file": "wuli.txt",
+   "size": 3228,
+   "sha256": "6a400475d2cb93b771a02a5caa1058562cce4bba7e870cd72cb02ca8490d45d0"
+  },
+  {
+   "name": "化学词库",
+   "file": "huaxue.txt",
+   "size": 2946,
+   "sha256": "f82c34891d400548d8baa0df206617fc8b83b3cb42e0aeacf62b9d53cd2692f7"
+  },
+  {
+   "name": "生物词库",
+   "file": "shengwu.txt",
+   "size": 3729,
+   "sha256": "419f024cae787e3c23da3373b48ec80aab7b035c1f4630cd362dfd6007571da1"
+  },
+  {
+   "name": "游戏词库",
+   "file": "youxi.txt",
+   "size": 3471,
+   "sha256": "c195aefbaea49591316ce7d967102c7d40c8c549e3b76bd6653e4429b6c20b8e"
   }
  ]
 }
