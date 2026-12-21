@@ -49,6 +49,11 @@ public final class Dict {
     private final HashSet<String> syllables = new HashSet<String>();
     private final HashMap<Character, int[]> byFirst = new HashMap<Character, int[]>();
     private final HashMap<Integer, String> charPy = new HashMap<Integer, String>();
+    /** 多音字的其它读音：字 → 拼音数组。 */
+    private final HashMap<Integer, String[]> charPyAlt = new HashMap<Integer, String[]>();
+    /** 多音词的正确拼音：词 → 拼音（按音节用空格隔开，加载时去掉空格）。 */
+    private final HashMap<String, String> wordPy = new HashMap<String, String>(4096);
+    private final HashMap<String, String[]> wordPySyl = new HashMap<String, String[]>(4096);
     private final HashMap<Integer, Integer> charRank = new HashMap<Integer, Integer>();
     private final HashMap<Character, Character> t2s = new HashMap<Character, Character>();
     private final HashMap<String, String> tsp = new HashMap<String, String>();
@@ -138,6 +143,25 @@ public final class Dict {
             }
             if (f2 != r.f) rows.set(i, new Row(r.p, r.w, f2, r.r));
         }
+    }
+
+    /** 同一个拼音下同一个字可能既有词条又有补进来的多音字条目，留词频高的那条。 */
+    private void dedupe(ArrayList<Row> rows) {
+        HashMap<String, Integer> at = new HashMap<String, Integer>(rows.size() * 2);
+        ArrayList<Row> out = new ArrayList<Row>(rows.size());
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            String k = r.p + "\u0000" + r.w;
+            Integer p = at.get(k);
+            if (p == null) {
+                at.put(k, Integer.valueOf(out.size()));
+                out.add(r);
+            } else if (out.get(p.intValue()).f < r.f) {
+                out.set(p.intValue(), r);
+            }
+        }
+        rows.clear();
+        rows.addAll(out);
     }
 
     private void addCommon(ArrayList<Row> rows) {
@@ -237,7 +261,21 @@ public final class Dict {
             rows.add(new Row(e.getValue(), new String(Character.toChars(cp)), 0, true));
         }
 
+        // 多音字：把其它读音也补成单字条目。有的字只在一个读音下收进了词条，
+        // 输入另一个读音就查不到它（tiao 打不出 调）。字频交给 calibrateChars 按常用字表重算。
+        for (HashMap.Entry<Integer, String[]> e : charPyAlt.entrySet()) {
+            int cp = e.getKey();
+            String[] alts = e.getValue();
+            String ch = new String(Character.toChars(cp));
+            for (int i = 0; i < alts.length; i++) {
+                String a = alts[i].trim();
+                if (a.length() == 0) continue;
+                rows.add(new Row(a, ch, 0, false));
+            }
+        }
+
         calibrateChars(rows);
+        dedupe(rows);
         addCommon(rows);
         bumpCommon(rows);
         Collections.sort(rows, CMP);
@@ -316,15 +354,21 @@ public final class Dict {
             if (freq[i] < 80 || cps > 8) continue;
             StringBuilder sb = new StringBuilder(8);
             boolean ok = true;
-            for (int o = 0; o < w.length(); ) {
-                int cp = w.codePointAt(o);
-                o += Character.charCount(cp);
-                String s = charPy.get(cp);
-                if (s == null || s.length() == 0) {
-                    ok = false;
-                    break;
+            String[] syls = wordPySyl.get(w);
+            if (syls != null) {
+                // 多音词按真实读音取首字母：调整 → tz，不是 dz
+                for (int k = 0; k < syls.length; k++) sb.append(syls[k].charAt(0));
+            } else {
+                for (int o = 0; o < w.length(); ) {
+                    int cp = w.codePointAt(o);
+                    o += Character.charCount(cp);
+                    String s = charPy.get(cp);
+                    if (s == null || s.length() == 0) {
+                        ok = false;
+                        break;
+                    }
+                    sb.append(s.charAt(0));
                 }
-                sb.append(s.charAt(0));
             }
             if (!ok) continue;
             irows.add(new InitRow(sb.toString(), freq[i], i));
@@ -436,6 +480,34 @@ public final class Dict {
             br.close();
         } catch (Exception e) {
             Log.w(TAG, "charpy", e);
+        }
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("charpy2.txt"), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                int t = line.indexOf('\t');
+                if (t <= 0) continue;
+                charPyAlt.put(Integer.valueOf(line.codePointAt(0)), line.substring(t + 1).split(" "));
+            }
+            br.close();
+        } catch (Exception e) {
+            Log.w(TAG, "charpy2", e);
+        }
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("wordpy.txt"), "UTF-8"));
+            String line;
+            while ((line = br.readLine()) != null) {
+                int t = line.indexOf('\t');
+                if (t <= 0) continue;
+                String[] sy = line.substring(t + 1).split(" ");
+                wordPySyl.put(line.substring(0, t), sy);
+                StringBuilder j = new StringBuilder(16);
+                for (int k = 0; k < sy.length; k++) j.append(sy[k]);
+                wordPy.put(line.substring(0, t), j.toString());
+            }
+            br.close();
+        } catch (Exception e) {
+            Log.w(TAG, "wordpy", e);
         }
     }
 
@@ -898,6 +970,8 @@ public final class Dict {
     }
 
     public String pinyinOf(String text) {
+        String over = wordPy.get(text);
+        if (over != null) return over;
         StringBuilder sb = new StringBuilder();
         int i = 0;
         while (i < text.length()) {
