@@ -469,7 +469,7 @@ public class SettingsActivity extends Activity {
     // ---------------- 词库 ----------------
 
     private void dictDialog() {
-        String[] items = {"查看/删除用户词", "添加用户词", "下载词库", "导入词库文件", "清空用户词"};
+        String[] items = {"查看/删除用户词", "添加用户词", "下载词库", "扩展词库（可选）", "导入词库文件", "清空用户词"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("词库")
                 .setItems(items, new DialogInterface.OnClickListener() {
@@ -477,7 +477,8 @@ public class SettingsActivity extends Activity {
                         if (which == 0) showUserWords();
                         else if (which == 1) addUserWordDialog();
                         else if (which == 2) downloadDicts();
-                        else if (which == 3) pickDictFile();
+                        else if (which == 3) packsDialog();
+                        else if (which == 4) pickDictFile();
                         else {
                             final Dict dict = Dict.get(SettingsActivity.this);
                             new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
@@ -570,6 +571,27 @@ public class SettingsActivity extends Activity {
                                 } catch (Exception e) {
                                     Toast.makeText(SettingsActivity.this, "导入失败", Toast.LENGTH_SHORT).show();
                                 }
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    /** 扩展词库：下载后并入拼音索引（不是用户词），补齐低频词汇。 */
+    private void packsDialog() {
+        downloadList("packs/", "扩展词库", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                showDownloadChooser("扩展词库", items, new DownloadAction() {
+                    public void onPick(final DlItem it) {
+                        File dir = new File(getFilesDir(), "packs");
+                        dir.mkdirs();
+                        downloadWithProgress(it, new File(dir, it.file), new Runnable() {
+                            public void run() {
+                                Dict.get(SettingsActivity.this).reload();
+                                Toast.makeText(SettingsActivity.this, "扩展词库已安装，正在重建索引", Toast.LENGTH_LONG).show();
+                                refreshRows();
                             }
                         });
                     }

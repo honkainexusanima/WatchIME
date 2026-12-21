@@ -10,9 +10,12 @@ import java.io.FileOutputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.zip.GZIPInputStream;
 
 /** 拼音词库引擎：前缀检索、音节切分、繁简转换、联想与用户词。 */
 public final class Dict {
@@ -40,7 +43,7 @@ public final class Dict {
 
     private final HashSet<String> syllables = new HashSet<String>();
     private final HashMap<Character, int[]> byFirst = new HashMap<Character, int[]>();
-    private final HashMap<Character, String> charPy = new HashMap<Character, String>();
+    private final HashMap<Integer, String> charPy = new HashMap<Integer, String>();
     private final HashMap<Character, Character> t2s = new HashMap<Character, Character>();
     private final HashMap<String, String> tsp = new HashMap<String, String>();
     private final HashMap<String, String> pool = new HashMap<String, String>();
@@ -66,6 +69,20 @@ public final class Dict {
         ctx = c;
         loadUser();
         loadBigram();
+        loadAsync();
+    }
+
+    /** 安装扩展词库后重新加载索引。 */
+    public void reload() {
+        ready = false;
+        loadAsync();
+    }
+
+    private volatile boolean loading = false;
+
+    private void loadAsync() {
+        if (loading) return;
+        loading = true;
         new Thread(new Runnable() {
             public void run() {
                 try {
@@ -74,56 +91,88 @@ public final class Dict {
                 } catch (Throwable e) {
                     error = e.toString();
                     Log.w(TAG, "load failed", e);
+                } finally {
+                    loading = false;
                 }
             }
         }, "dict-load").start();
     }
 
+    /** 一行索引：词 + 词频。拼音在加载时由 charpy 全表现算，节省包体。 */
+    private static final class Row {
+        final String p;
+        final String w;
+        final int f;
+        final boolean r;
+
+        Row(String p, String w, int f, boolean r) {
+            this.p = p;
+            this.w = w;
+            this.f = f;
+            this.r = r;
+        }
+    }
+
+    private static final Comparator<Row> CMP = new Comparator<Row>() {
+        public int compare(Row a, Row b) {
+            int c = a.p.compareTo(b.p);
+            if (c != 0) return c;
+            if (a.r != b.r) return a.r ? 1 : -1;
+            if (a.f != b.f) return a.f > b.f ? -1 : 1;
+            return a.w.compareTo(b.w);
+        }
+    };
+
     private void load() throws Exception {
         long t0 = System.currentTimeMillis();
-        ArrayList<String> lpy = new ArrayList<String>(200000);
-        ArrayList<String> lw = new ArrayList<String>(200000);
-        ArrayList<Integer> lf = new ArrayList<Integer>(200000);
-        ArrayList<Boolean> lr = new ArrayList<Boolean>(200000);
-        BufferedReader br = Net.gzipReader(ctx, "py.idx.gz");
-        String line;
-        while ((line = br.readLine()) != null) {
-            int a = line.indexOf('\t');
-            if (a <= 0) continue;
-            int b = line.indexOf('\t', a + 1);
-            int d = line.indexOf('\t', b + 1);
-            if (b < 0 || d < 0) continue;
-            String p = line.substring(0, a);
-            String w = line.substring(a + 1, b);
-            int f;
-            try {
-                f = Integer.parseInt(line.substring(b + 1, d));
-            } catch (Exception e) {
-                f = 0;
+        loadCharPy();
+        ArrayList<Row> rows = new ArrayList<Row>(190000);
+        readIdx(Net.gzipReader(ctx, "py.idx.gz"), rows);
+
+        // 可选扩展词库：files/packs/*.idx.gz
+        File[] packs = new File(ctx.getFilesDir(), "packs").listFiles();
+        if (packs != null) {
+            for (File f : packs) {
+                if (!f.getName().endsWith(".idx.gz")) continue;
+                try {
+                    readIdx(new BufferedReader(new InputStreamReader(new GZIPInputStream(
+                            new FileInputStream(f)), "UTF-8"), 16384), rows);
+                } catch (Exception e) {
+                    Log.w(TAG, "pack " + f.getName(), e);
+                }
             }
-            boolean r = "1".equals(line.substring(d + 1));
-            String pooled = pool.get(p);
-            if (pooled == null) {
-                pool.put(p, p);
-                pooled = p;
-            }
-            lpy.add(pooled);
-            lw.add(w);
-            lf.add(f);
-            lr.add(r);
-            if (w.length() == 1) syllables.add(p);
         }
-        br.close();
-        int n = lpy.size();
+
+        // 生僻字：charpy 全表里尚未收录为单字的字，运行期补成 freq=0 的生僻条目
+        HashSet<Integer> have = new HashSet<Integer>();
+        for (int i = 0; i < rows.size(); i++) {
+            String w = rows.get(i).w;
+            if (w.codePointCount(0, w.length()) == 1) have.add(w.codePointAt(0));
+        }
+        for (HashMap.Entry<Integer, String> e : charPy.entrySet()) {
+            int cp = e.getKey();
+            if (have.contains(cp)) continue;
+            rows.add(new Row(e.getValue(), new String(Character.toChars(cp)), 0, true));
+        }
+
+        Collections.sort(rows, CMP);
+        int n = rows.size();
         py = new String[n];
         word = new String[n];
         freq = new int[n];
         rare = new boolean[n];
         for (int i = 0; i < n; i++) {
-            py[i] = lpy.get(i);
-            word[i] = lw.get(i);
-            freq[i] = lf.get(i);
-            rare[i] = lr.get(i);
+            Row r = rows.get(i);
+            String pooled = pool.get(r.p);
+            if (pooled == null) {
+                pool.put(r.p, r.p);
+                pooled = r.p;
+            }
+            py[i] = pooled;
+            word[i] = r.w;
+            freq[i] = r.f;
+            rare[i] = r.r;
+            if (r.w.codePointCount(0, r.w.length()) == 1) syllables.add(pooled);
         }
 
         HashMap<Character, ArrayList<Integer>> tmp = new HashMap<Character, ArrayList<Integer>>();
@@ -144,9 +193,28 @@ public final class Dict {
         }
         tmp.clear();
 
-        loadCharPy();
         loadTrad();
         Log.i(TAG, "dict ready " + n + " in " + (System.currentTimeMillis() - t0) + "ms");
+    }
+
+    private void readIdx(BufferedReader br, ArrayList<Row> out) throws Exception {
+        String line;
+        while ((line = br.readLine()) != null) {
+            int t = line.indexOf('\t');
+            if (t <= 0) continue;
+            String w = line.substring(0, t);
+            int f;
+            try {
+                f = Integer.parseInt(line.substring(t + 1).trim());
+            } catch (Exception e) {
+                continue;
+            }
+            String p = pinyinOf(w);
+            if (p.length() == 0) continue;
+            // 单字且词频为 0 即为生僻字，候选里排在同音词之后
+            out.add(new Row(p, w, f, w.codePointCount(0, w.length()) == 1 && f <= 0));
+        }
+        br.close();
     }
 
     private void loadCharPy() {
@@ -155,7 +223,7 @@ public final class Dict {
             String line;
             while ((line = br.readLine()) != null) {
                 int t = line.indexOf('\t');
-                if (t == 1) charPy.put(line.charAt(0), line.substring(2));
+                if (t > 0) charPy.put(Integer.valueOf(line.codePointAt(0)), line.substring(t + 1));
             }
             br.close();
         } catch (Exception e) {
@@ -172,7 +240,8 @@ public final class Dict {
                 if (t == 1) t2s.put(line.charAt(0), line.charAt(2));
             }
             br.close();
-            br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("tsp.txt"), "UTF-8"));
+            br = new BufferedReader(new InputStreamReader(new GZIPInputStream(
+                    ctx.getAssets().open("tsp.txt.gz")), "UTF-8"), 16384);
             while ((line = br.readLine()) != null) {
                 int t = line.indexOf('\t');
                 if (t > 0) tsp.put(line.substring(0, t), line.substring(t + 1));
@@ -401,11 +470,13 @@ public final class Dict {
 
     public String pinyinOf(String text) {
         StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            String p = charPy.get(c);
+        int i = 0;
+        while (i < text.length()) {
+            int cp = text.codePointAt(i);
+            String p = charPy.get(Integer.valueOf(cp));
             if (p == null) return "";
             sb.append(p);
+            i += Character.charCount(cp);
         }
         return sb.toString();
     }
