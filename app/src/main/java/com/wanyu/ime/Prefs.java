@@ -106,5 +106,14 @@ public final class Prefs {
         sp(c).edit().putBoolean("hint", v).apply();
     }
 
+    /** 已安装的下载资源版本号（键形如 dicts/chengyu.txt）。 */
+    public static int packVer(Context c, String key) {
+        return sp(c).getInt("pv_" + key, 0);
+    }
+
+    public static void setPackVer(Context c, String key, int v) {
+        sp(c).edit().putInt("pv_" + key, v).apply();
+    }
+
     private Prefs() {}
 }

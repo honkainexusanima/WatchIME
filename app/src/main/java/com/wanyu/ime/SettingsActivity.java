@@ -44,7 +44,10 @@ public class SettingsActivity extends Activity {
 
     private final class DlItem {
         String name;
+        String display;
         String file;
+        String key;
+        int ver;
         long size;
         String sha;
         String url;
@@ -831,12 +834,13 @@ public class SettingsActivity extends Activity {
                 ArrayList<DlItem> items = new ArrayList<DlItem>();
                 String err = null;
                 try {
+                    // 先取最新索引（GitHub / jsDelivr 会随仓库更新），都不通时退回豆包 CDN 快照
                     String cdn = indexMirror(path);
                     ArrayList<String> urls = new ArrayList<String>();
-                    if (cdn != null) urls.add(cdn);
-                    urls.add(App.JSD + path + "index.json");
                     urls.add(App.RAW + path + "index.json?t=" + System.currentTimeMillis());
-                    String body = Net.getTextFrom(urls.toArray(new String[0]), 12000);
+                    urls.add(App.JSD + path + "index.json");
+                    if (cdn != null) urls.add(cdn);
+                    String body = Net.getTextFrom(urls.toArray(new String[0]), 9000);
                     JSONObject o = new JSONObject(body);
                     JSONArray arr = o.optJSONArray("items");
                     if (arr != null) {
@@ -847,13 +851,28 @@ public class SettingsActivity extends Activity {
                             d.file = it.optString("file");
                             d.size = it.optLong("size", 0);
                             d.sha = it.optString("sha256", "");
+                            d.ver = it.optInt("ver", 1);
                             d.url = it.optString("url", App.RAW + path + d.file);
                             d.url2 = App.RAW + path + d.file;
+                            d.key = path + d.file;
                             if (d.file.length() > 0) items.add(d);
                         }
                     }
                 } catch (Exception e) {
                     err = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
+                for (int i = 0; i < items.size(); i++) {
+                    DlItem d = items.get(i);
+                    int ins = Prefs.packVer(SettingsActivity.this, d.key);
+                    boolean has = installedFile(path, d).exists();
+                    if (ins <= 0 && has) ins = d.ver;
+                    if (ins > 0 && d.ver > ins) {
+                        d.display = d.name + " · 可更新 v" + d.ver;
+                    } else if (ins > 0) {
+                        d.display = d.name + " · 已装 v" + ins;
+                    } else {
+                        d.display = d.name + " · 未安装";
+                    }
                 }
                 final ArrayList<DlItem> fl = items;
                 final String fe = err;
@@ -871,9 +890,15 @@ public class SettingsActivity extends Activity {
         }).start();
     }
 
+    private File installedFile(String path, DlItem d) {
+        if ("langs/".equals(path)) return new File(LangPack.dir(this), d.file);
+        if ("themes/".equals(path)) return new File(new File(getFilesDir(), "themes"), d.name + ".json");
+        return new File(new File(getFilesDir(), path), d.file);
+    }
+
     private void showDownloadChooser(String title, final ArrayList<DlItem> items, final DownloadAction action) {
         String[] names = new String[items.size()];
-        for (int i = 0; i < items.size(); i++) names[i] = items.get(i).name;
+        for (int i = 0; i < items.size(); i++) names[i] = items.get(i).display;
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(title)
                 .setItems(names, new DialogInterface.OnClickListener() {
@@ -901,6 +926,7 @@ public class SettingsActivity extends Activity {
                 }
                 final boolean fok = ok;
                 final String fe = err;
+                if (fok) Prefs.setPackVer(SettingsActivity.this, it.key, it.ver);
                 ui.post(new Runnable() {
                     public void run() {
                         pd.dismiss();
