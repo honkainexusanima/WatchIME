@@ -1077,7 +1077,13 @@ public final class Dict {
 
     /** 导入外部词库文本：每行「拼音\t词」或「词」。 */
     public int importWords(String content) {
-        int added = 0;
+        return importWordsList(content).size();
+    }
+
+    /** 同上，但把真正加进去的词返回，方便整个词库包卸载。 */
+    public ArrayList<String> importWordsList(String content) {
+        ArrayList<String> added = new ArrayList<String>();
+        int n = 0;
         String[] lines = content.split("\n");
         for (int i = 0; i < lines.length; i++) {
             String l = lines[i].trim();
@@ -1096,9 +1102,26 @@ public final class Dict {
             if (userSet.contains(w)) continue;
             user.add(new UserWord(pyStr, w, 500));
             userSet.add(w);
-            added++;
+            added.add(w);
+            n++;
         }
         saveUser();
         return added;
+    }
+
+    /** 批量删词，只写一次 user.txt。 */
+    public void removeUserWords(java.util.Collection<String> texts) {
+        boolean changed = false;
+        for (java.util.Iterator<String> it = texts.iterator(); it.hasNext(); ) {
+            String t = it.next();
+            for (int i = user.size() - 1; i >= 0; i--) {
+                if (user.get(i).text.equals(t)) {
+                    user.remove(i);
+                    changed = true;
+                }
+            }
+            if (userSet.remove(t)) changed = true;
+        }
+        if (changed) saveUser();
     }
 }

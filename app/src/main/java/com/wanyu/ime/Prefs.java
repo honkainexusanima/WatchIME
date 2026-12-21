@@ -130,5 +130,14 @@ public final class Prefs {
         sp(c).edit().putInt("pv_" + key, v).apply();
     }
 
+    /** 任意字符串键，用来存「已下载词库」这类 JSON 清单。 */
+    public static String str(Context c, String key, String def) {
+        return sp(c).getString(key, def);
+    }
+
+    public static void setStr(Context c, String key, String v) {
+        sp(c).edit().putString(key, v).apply();
+    }
+
     private Prefs() {}
 }

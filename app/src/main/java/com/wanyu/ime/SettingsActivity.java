@@ -33,10 +33,14 @@ import android.widget.Toast;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStreamWriter;
 import java.util.ArrayList;
 
 /** 设置界面：仿 Gboard 设置页（大标题 + 图标行 + 分组卡片 + 二级页）。 */
@@ -55,7 +59,7 @@ public class SettingsActivity extends Activity {
             P_CORRECT = "correct", P_FONT = "font", P_FONTDOWN = "fontdown", P_DICT = "dict",
             P_USERWORDS = "userwords", P_CLIP = "clip", P_EMOJI = "emoji", P_ADV = "advanced",
             P_DIAG = "diag", P_UPDATE = "update", P_ABOUT = "about", P_DL = "dl",
-            P_DICTGROUP = "dictgroup";
+            P_DICTGROUP = "dictgroup", P_MYPACKS = "mypacks", P_PACK = "pack";
     private String page = "";
     private final ArrayList<String> stack = new ArrayList<String>();
     private String dlTitle = "";
@@ -69,6 +73,11 @@ public class SettingsActivity extends Activity {
     private String updErr;
     private boolean updLoading;
     private android.graphics.Typeface pendingFont;
+    /** 词库详情页当前看的是哪个包。 */
+    private String packFile = "";
+    private boolean packExt;
+    /** 「检查更新」拿到的各包最新版本号：key → ver。 */
+    private java.util.HashMap<String, Integer> packLatest;
 
     private final class DlItem {
         String name;
@@ -179,6 +188,8 @@ public class SettingsActivity extends Activity {
         if (P_ABOUT.equals(p)) return "关于";
         if (P_DL.equals(p)) return dlTitle;
         if (P_DICTGROUP.equals(p)) return catTitle;
+        if (P_MYPACKS.equals(p)) return "已下载词库";
+        if (P_PACK.equals(p)) return "词库详情";
         return "设置";
     }
 
@@ -271,7 +282,8 @@ public class SettingsActivity extends Activity {
 
         LinearLayout g2 = group();
         row(g2, IconView.BOOK, "词典",
-                "用户词 " + Dict.get(this).userWords().size() + " 条，在线 40 个包",
+                "用户词 " + Dict.get(this).userWords().size() + " 条 · 已装 "
+                        + (dlDicts().size() + extPacks().size()) + " 个包",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         openPage(P_DICT);
@@ -324,6 +336,8 @@ public class SettingsActivity extends Activity {
         else if (P_ABOUT.equals(page)) pageAbout();
         else if (P_DL.equals(page)) pageChooser();
         else if (P_DICTGROUP.equals(page)) pageDictGroup();
+        else if (P_MYPACKS.equals(page)) pageMyPacks();
+        else if (P_PACK.equals(page)) pagePack();
     }
 
     private void sectionLabel(String text) {
@@ -758,6 +772,351 @@ public class SettingsActivity extends Activity {
         LinearLayout g2 = group();
         rowStatic(g2, IconView.INFO, "GitHub", "词库、字体、主题、语言包、软件更新都从这里取");
         list.addView(g2);
+    }
+
+    // ---------------- 已下载词库 ----------------
+
+    private static final String KEY_DLDICTS = "dl_dicts";
+
+    /** 学科词库清单（JSON 数组）。老版本导入过、清单里没有的包按目录里的 txt 补登记。 */
+    private ArrayList<JSONObject> dlDicts() {
+        ArrayList<JSONObject> out = new ArrayList<JSONObject>();
+        try {
+            JSONArray a = new JSONArray(Prefs.str(this, KEY_DLDICTS, "[]"));
+            for (int i = 0; i < a.length(); i++) out.add(a.getJSONObject(i));
+        } catch (Exception ignored) {
+        }
+        File dir = new File(getFilesDir(), "dicts");
+        File[] fs = dir.listFiles();
+        if (fs == null) return out;
+        for (int i = 0; i < fs.length; i++) {
+            String n = fs[i].getName();
+            if (!n.endsWith(".txt")) continue;
+            boolean have = false;
+            for (int k = 0; k < out.size(); k++) {
+                if (n.equals(out.get(k).optString("file"))) have = true;
+            }
+            if (have) continue;
+            try {
+                JSONObject o = new JSONObject();
+                o.put("file", n);
+                o.put("name", n.replace(".txt", ""));
+                o.put("ver", 0);
+                o.put("count", wordsFile(n).exists() ? countLines(wordsFile(n)) : -1);
+                o.put("size", fs[i].length());
+                out.add(o);
+            } catch (Exception ignored) {
+            }
+        }
+        return out;
+    }
+
+    private void saveDlDicts(ArrayList<JSONObject> l) {
+        JSONArray a = new JSONArray();
+        for (int i = 0; i < l.size(); i++) a.put(l.get(i));
+        Prefs.setStr(this, KEY_DLDICTS, a.toString());
+    }
+
+    private File wordsFile(String dictFile) {
+        return new File(new File(getFilesDir(), "dicts"), dictFile + ".words");
+    }
+
+    private int countLines(File f) {
+        int n = 0;
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(f), "UTF-8"));
+            while (br.readLine() != null) n++;
+            br.close();
+        } catch (Exception ignored) {
+        }
+        return n;
+    }
+
+    /** 扩展词库：files/packs/*.idx.gz。 */
+    private ArrayList<File> extPacks() {
+        ArrayList<File> out = new ArrayList<File>();
+        File[] fs = new File(getFilesDir(), "packs").listFiles();
+        if (fs == null) return out;
+        for (int i = 0; i < fs.length; i++) {
+            if (fs[i].getName().endsWith(".idx.gz")) out.add(fs[i]);
+        }
+        return out;
+    }
+
+    private void pageMyPacks() {
+        ArrayList<JSONObject> subs = dlDicts();
+        sectionLabel("学科词库 " + subs.size() + " 个");
+        if (subs.isEmpty()) {
+            note("还没有下载过学科词库。回到词典页点「下载词库」。");
+        } else {
+            LinearLayout g = group();
+            for (int i = 0; i < subs.size(); i++) {
+                final String file = subs.get(i).optString("file");
+                JSONObject o = subs.get(i);
+                int ver = o.optInt("ver", 0);
+                int cnt = o.optInt("count", -1);
+                long size = o.optLong("size", 0);
+                String sub = (cnt >= 0 ? cnt + " 词" : "内容未知")
+                        + (ver > 0 ? " · v" + ver : "")
+                        + (size > 0 ? " · " + FontStore.sizeLabel(size) : "");
+                Integer late = packLatest == null ? null : packLatest.get("dicts/" + file);
+                if (late != null && late.intValue() > ver) sub += " · 可更新 v" + late;
+                row(g, IconView.BOOK, o.optString("name", file), sub, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        packFile = file;
+                        packExt = false;
+                        openPage(P_PACK);
+                    }
+                });
+            }
+            list.addView(g);
+        }
+
+        ArrayList<File> exts = extPacks();
+        sectionLabel("扩展词库 " + exts.size() + " 个");
+        if (exts.isEmpty()) {
+            note("扩展词库是并入拼音索引的低频词包，装不装都不影响主词库。");
+        } else {
+            LinearLayout g2 = group();
+            for (int i = 0; i < exts.size(); i++) {
+                final File f = exts.get(i);
+                String name = f.getName().replace(".idx.gz", "");
+                int ver = Prefs.packVer(this, "packs/" + f.getName());
+                Integer late2 = packLatest == null ? null : packLatest.get("packs/" + f.getName());
+                String sub2 = "已并入索引" + (ver > 0 ? " · v" + ver : "")
+                        + " · " + FontStore.sizeLabel(f.length());
+                if (late2 != null && late2.intValue() > ver) sub2 += " · 可更新 v" + late2;
+                row(g2, IconView.BOOK, name, sub2, new View.OnClickListener() {
+                    public void onClick(View v) {
+                        packFile = f.getName();
+                        packExt = true;
+                        openPage(P_PACK);
+                    }
+                });
+            }
+            list.addView(g2);
+        }
+
+        LinearLayout g3 = group();
+        row(g3, IconView.DOWN, "检查更新", packLatest == null ? "联网比对线上版本" : "已比对，点按重新检查",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        checkPackUpdates();
+                    }
+                });
+        list.addView(g3);
+    }
+
+    private void pagePack() {
+        if (packExt) {
+            File f = new File(new File(getFilesDir(), "packs"), packFile);
+            int ver = Prefs.packVer(this, "packs/" + packFile);
+            sectionLabel("扩展词库");
+            LinearLayout g = group();
+            rowStatic(g, IconView.BOOK, packFile.replace(".idx.gz", ""), "并入拼音索引，随主词库一起加载");
+            rowStatic(g, IconView.INFO, "版本", ver > 0 ? "v" + ver : "未登记");
+            rowStatic(g, IconView.INFO, "大小", FontStore.sizeLabel(f.length()));
+            list.addView(g);
+            Integer latex = packLatest == null ? null : packLatest.get("packs/" + packFile);
+            if (latex != null && latex.intValue() > ver) {
+                LinearLayout gu = group();
+                row(gu, IconView.DOWN, "更新到 v" + latex, "重新下载并重建索引", new View.OnClickListener() {
+                    public void onClick(View v) {
+                        updateExt(packFile);
+                    }
+                });
+                list.addView(gu);
+            }
+            LinearLayout g2 = group();
+            row(g2, IconView.ADV, "删除扩展词库", "删完重建索引，大约几秒", new View.OnClickListener() {
+                public void onClick(View v) {
+                    new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("删除 " + packFile.replace(".idx.gz", "") + "？")
+                            .setMessage("删掉后这部分低频词就查不到了，主词库不受影响。")
+                            .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d, int w) {
+                                    new File(new File(getFilesDir(), "packs"), packFile).delete();
+                                    Prefs.setPackVer(SettingsActivity.this, "packs/" + packFile, 0);
+                                    Dict.get(SettingsActivity.this).reload();
+                                    Toast.makeText(SettingsActivity.this, "已删除，正在重建索引", Toast.LENGTH_SHORT).show();
+                                    backPage();
+                                }
+                            })
+                            .setNegativeButton("取消", null).show();
+                }
+            });
+            list.addView(g2);
+            return;
+        }
+
+        JSONObject o = null;
+        ArrayList<JSONObject> l = dlDicts();
+        for (int i = 0; i < l.size(); i++) {
+            if (packFile.equals(l.get(i).optString("file"))) o = l.get(i);
+        }
+        if (o == null) {
+            note("这个包已经不在本地了。");
+            return;
+        }
+        final String name = o.optString("name", packFile);
+        int ver = o.optInt("ver", 0);
+        int cnt = o.optInt("count", -1);
+        long size = o.optLong("size", 0);
+        Integer late = packLatest == null ? null : packLatest.get("dicts/" + packFile);
+        boolean canUp = late != null && late.intValue() > ver;
+
+        sectionLabel("内容");
+        LinearLayout g = group();
+        rowStatic(g, IconView.BOOK, name, "学科词库");
+        rowStatic(g, IconView.INFO, "收词", cnt >= 0 ? cnt + " 条" : "内容未知");
+        rowStatic(g, IconView.INFO, "版本", (ver > 0 ? "v" + ver : "未登记")
+                + (canUp ? "，线上 v" + late : ""));
+        rowStatic(g, IconView.INFO, "大小", size > 0 ? FontStore.sizeLabel(size) : "—");
+        list.addView(g);
+
+        if (canUp) {
+            LinearLayout g2 = group();
+            row(g2, IconView.DOWN, "更新到 v" + late, "重新下载并导入", new View.OnClickListener() {
+                public void onClick(View v) {
+                    updatePack(packFile);
+                }
+            });
+            list.addView(g2);
+        }
+
+        sectionLabel("卸载");
+        LinearLayout g3 = group();
+        row(g3, IconView.ADV, "删除词库", "只删这个包导入的词", new View.OnClickListener() {
+            public void onClick(View v) {
+                confirmDeletePack(packFile, name);
+            }
+        });
+        list.addView(g3);
+    }
+
+    private void confirmDeletePack(final String file, String name) {
+        final ArrayList<String> words = packWords(file);
+        String msg = words.isEmpty()
+                ? "删除后无法撤销。"
+                : "将删除这个包导入的 " + words.size() + " 条词，你自己加的词不受影响。";
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("删除「" + name + "」？")
+                .setMessage(msg)
+                .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                    public void onClick(DialogInterface d, int w) {
+                        if (!words.isEmpty()) Dict.get(SettingsActivity.this).removeUserWords(words);
+                        File dir = new File(getFilesDir(), "dicts");
+                        new File(dir, file).delete();
+                        wordsFile(file).delete();
+                        ArrayList<JSONObject> l = dlDicts();
+                        for (int i = l.size() - 1; i >= 0; i--) {
+                            if (file.equals(l.get(i).optString("file"))) l.remove(i);
+                        }
+                        saveDlDicts(l);
+                        Toast.makeText(SettingsActivity.this, "已删除", Toast.LENGTH_SHORT).show();
+                        backPage();
+                    }
+                })
+                .setNegativeButton("取消", null).show();
+    }
+
+    /** 这个包导入了哪些词：优先看清单，老包退回按词库文件推算。 */
+    private ArrayList<String> packWords(String file) {
+        ArrayList<String> out = new ArrayList<String>();
+        File wf = wordsFile(file);
+        if (wf.exists()) {
+            try {
+                BufferedReader br = new BufferedReader(new InputStreamReader(new FileInputStream(wf), "UTF-8"));
+                String line;
+                while ((line = br.readLine()) != null) {
+                    if (line.length() > 0) out.add(line);
+                }
+                br.close();
+                return out;
+            } catch (Exception ignored) {
+            }
+        }
+        try {
+            File src = new File(new File(getFilesDir(), "dicts"), file);
+            String text = ThemeStore.read(src);
+            String[] lines = text.split("\n");
+            for (int i = 0; i < lines.length; i++) {
+                String l = lines[i].trim();
+                if (l.length() == 0 || l.startsWith("#")) continue;
+                String[] p = l.split("[\t, ]+");
+                if (p.length >= 2 && p[0].matches("[a-z]{1,30}")) out.add(p[1]);
+                else out.add(p[0]);
+            }
+        } catch (Exception ignored) {
+        }
+        return out;
+    }
+
+    private void checkPackUpdates() {
+        downloadList("dicts/", "", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                final java.util.HashMap<String, Integer> m = new java.util.HashMap<String, Integer>();
+                for (int i = 0; i < items.size(); i++) {
+                    DlItem d = items.get(i);
+                    m.put("dicts/" + d.file, Integer.valueOf(d.ver));
+                }
+                final int n1 = items.size();
+                downloadList("packs/", "", new IndexCb() {
+                    public void onList(ArrayList<DlItem> items2) {
+                        for (int i = 0; i < items2.size(); i++) {
+                            DlItem d = items2.get(i);
+                            m.put("packs/" + d.file, Integer.valueOf(d.ver));
+                        }
+                        packLatest = m;
+                        Toast.makeText(SettingsActivity.this, "已比对 " + (n1 + items2.size()) + " 个包",
+                                Toast.LENGTH_SHORT).show();
+                        if (P_MYPACKS.equals(page) || P_PACK.equals(page)) rebuildRows();
+                    }
+                });
+            }
+        });
+    }
+
+    /** 扩展词库安装：文件进 packs/，登记版本号，重建索引。 */
+    private void installExt(final DlItem it) {
+        File dir = new File(getFilesDir(), "packs");
+        dir.mkdirs();
+        downloadWithProgress(it, new File(dir, it.file), new Runnable() {
+            public void run() {
+                Prefs.setPackVer(SettingsActivity.this, "packs/" + it.file, it.ver);
+                Dict.get(SettingsActivity.this).reload();
+                Toast.makeText(SettingsActivity.this, "扩展词库已安装，正在重建索引", Toast.LENGTH_LONG).show();
+                refreshRows();
+            }
+        });
+    }
+
+    private void updateExt(final String file) {
+        downloadList("packs/", "", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                for (int i = 0; i < items.size(); i++) {
+                    if (file.equals(items.get(i).file)) {
+                        installExt(items.get(i));
+                        return;
+                    }
+                }
+                Toast.makeText(SettingsActivity.this, "线上找不到这个包了", Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void updatePack(final String file) {
+        downloadList("dicts/", "", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                for (int i = 0; i < items.size(); i++) {
+                    if (file.equals(items.get(i).file)) {
+                        pickDict(items.get(i));
+                        return;
+                    }
+                }
+                Toast.makeText(SettingsActivity.this, "线上找不到这个包了", Toast.LENGTH_SHORT).show();
+            }
+        });
     }
 
     private void pageChooser() {
@@ -1697,17 +2056,56 @@ public class SettingsActivity extends Activity {
         File dst = new File(new File(getFilesDir(), "dicts"), it.file);
         downloadWithProgress(it, dst, new Runnable() {
             public void run() {
-                importDictFile(it.file);
+                importDictFile(it.file, it.name, it.ver);
             }
         });
     }
 
     private void importDictFile(String file) {
+        importDictFile(file, null, 0);
+    }
+
+    /** 导入词库包，并把「这个包加了哪些词」记到旁边，卸载时按它删。 */
+    private void importDictFile(String file, String name, int ver) {
         try {
-            String s = ThemeStore.read(new File(new File(getFilesDir(), "dicts"), file));
-            int n = Dict.get(SettingsActivity.this).importWords(s);
-            Toast.makeText(SettingsActivity.this, "已导入 " + n + " 条", Toast.LENGTH_LONG).show();
-            refreshRows();
+            File dir = new File(getFilesDir(), "dicts");
+            dir.mkdirs();
+            File src = new File(dir, file);
+            String text = ThemeStore.read(src);
+            ArrayList<String> added = Dict.get(SettingsActivity.this).importWordsList(text);
+
+            File wf = new File(dir, file + ".words");
+            if (added.size() > 0 || !wf.exists()) {
+                OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(wf), "UTF-8");
+                for (int i = 0; i < added.size(); i++) w.write(added.get(i) + "\n");
+                w.close();
+            }
+
+            ArrayList<JSONObject> l = dlDicts();
+            boolean found = false;
+            for (int i = 0; i < l.size(); i++) {
+                JSONObject o = l.get(i);
+                if (!file.equals(o.optString("file"))) continue;
+                o.put("name", name == null ? file.replace(".txt", "") : name);
+                o.put("ver", ver);
+                o.put("count", added.size() > 0 ? added.size() : countLines(wf));
+                o.put("size", src.length());
+                found = true;
+            }
+            if (!found) {
+                JSONObject o = new JSONObject();
+                o.put("file", file);
+                o.put("name", name == null ? file.replace(".txt", "") : name);
+                o.put("ver", ver);
+                o.put("count", added.size() > 0 ? added.size() : countLines(wf));
+                o.put("size", src.length());
+                l.add(o);
+            }
+            saveDlDicts(l);
+
+            Toast.makeText(SettingsActivity.this, "已导入 " + added.size() + " 条", Toast.LENGTH_LONG).show();
+            if (P_DL.equals(page)) backPage();
+            else refreshRows();
         } catch (Exception e) {
             Toast.makeText(SettingsActivity.this, "导入失败", Toast.LENGTH_SHORT).show();
         }
@@ -1719,15 +2117,7 @@ public class SettingsActivity extends Activity {
             public void onList(ArrayList<DlItem> items) {
                 showDownloadChooser("扩展词库", items, new DownloadAction() {
                     public void onPick(final DlItem it) {
-                        File dir = new File(getFilesDir(), "packs");
-                        dir.mkdirs();
-                        downloadWithProgress(it, new File(dir, it.file), new Runnable() {
-                            public void run() {
-                                Dict.get(SettingsActivity.this).reload();
-                                Toast.makeText(SettingsActivity.this, "扩展词库已安装，正在重建索引", Toast.LENGTH_LONG).show();
-                                refreshRows();
-                            }
-                        });
+                        installExt(it);
                     }
                 });
             }
@@ -2116,9 +2506,16 @@ public class SettingsActivity extends Activity {
                 int n;
                 while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
                 in.close();
-                int added = Dict.get(this).importWords(new String(out.toByteArray(), "UTF-8"));
-                Toast.makeText(this, "已导入 " + added + " 条", Toast.LENGTH_LONG).show();
-                refreshRows();
+                String text = new String(out.toByteArray(), "UTF-8");
+                String seg = uri.getLastPathSegment();
+                if (seg == null || seg.length() == 0) seg = "本地词库";
+                File dir = new File(getFilesDir(), "dicts");
+                dir.mkdirs();
+                String file = "local-" + System.currentTimeMillis() + ".txt";
+                OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(new File(dir, file)), "UTF-8");
+                w.write(text);
+                w.close();
+                importDictFile(file, seg, 0);
             }
         } catch (Exception e) {
             Toast.makeText(this, "导入失败：" + e.getMessage(), Toast.LENGTH_LONG).show();
