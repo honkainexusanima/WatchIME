@@ -281,10 +281,10 @@ public class ImeView extends View {
     }
 
     private void buildKeyLayout() {
-        float x0 = dp(1);
-        float w = W - dp(2);
-        float y = bodyTop + dp(1);
-        float gap = dp(1);
+        float x0 = dp(2.5f);
+        float w = W - dp(5);
+        float y = bodyTop + dp(2.5f);
+        float gap = dp(3);
 
         String[] r1 = new String[]{"qwertyuiop"};
         String[] r2 = new String[]{"asdfghjkl"};
@@ -497,30 +497,63 @@ public class ImeView extends View {
 
     private void drawTop(Canvas c) {
         float h = topH;
-        RectF bar = new RectF(0, 0, W, h);
-        p.setColor(0x14000000);
-        c.drawRect(bar, p);
+        p.setStyle(Paint.Style.FILL);
+
         float bw = W / 6f;
         String lang = "zh".equals(pack.id) ? "中" : ("en".equals(pack.id) ? "EN"
                 : (pack.name.length() > 2 ? pack.name.substring(0, 2) : pack.name));
-        String[] labels = new String[]{"▾", lang, "符", "☺", "剪", "⚙"};
-        int[] acts = new int[]{0, 1, 2, 3, 4, 5};
         for (int i = 0; i < 6; i++) {
             boolean active = (i == 2 && screen == S_SYM) || (i == 3 && screen == S_EMOJI)
                     || (i == 4 && screen == S_CLIP);
-            if (active) {
-                p.setColor(th.accent & 0x33FFFFFF);
-                c.drawRoundRect(new RectF(i * bw + dp(1), dp(1), (i + 1) * bw - dp(1), h - dp(1)), dp(4), dp(4), p);
+            float cx = i * bw + bw / 2f;
+            float cy = h / 2f;
+            int fg = active ? th.accent : th.sub;
+            if (i == 1) {
+                // 语言键做成胶囊，和 Gboard 的地球键同位置
+                float pw = bw * 0.66f, ph = h * 0.60f;
+                p.setColor(th.accent & 0x26FFFFFF);
+                c.drawRoundRect(new RectF(cx - pw / 2, cy - ph / 2, cx + pw / 2, cy + ph / 2),
+                        ph / 2, ph / 2, p);
+                text(c, lang, cx, cy + dp(4), dp(10), th.accent, true);
+                continue;
             }
-            text(c, labels[i], i * bw + bw / 2, h / 2 + dp(4), dp(12), active ? th.accent : th.text, false);
+            if (active) {
+                p.setColor(th.accent & 0x26FFFFFF);
+                c.drawCircle(cx, cy, Math.min(bw * 0.36f, h * 0.42f), p);
+            }
+            if (i == 0) {
+                text(c, "▾", cx, cy + dp(4), dp(13), fg, false);
+            } else if (i == 2) {
+                text(c, "#+", cx, cy + dp(3.5f), dp(11), fg, true);
+            } else if (i == 3) {
+                text(c, "☺", cx, cy + dp(4), dp(14), fg, false);
+            } else if (i == 4) {
+                clipIcon(c, cx, cy, h * 0.46f, fg);
+            } else {
+                text(c, "⚙", cx, cy + dp(4), dp(13), fg, false);
+            }
         }
+        p.setColor(th.stroke);
+        c.drawRect(0, h - dp(0.6f), W, h, p);
+    }
+
+    /** 剪贴板线框图标（Gboard 工具栏同款）。 */
+    private void clipIcon(Canvas c, float cx, float cy, float s, int color) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(1.3f));
+        p.setColor(color);
+        RectF r = new RectF(cx - s * 0.40f, cy - s * 0.44f, cx + s * 0.40f, cy + s * 0.50f);
+        c.drawRoundRect(r, dp(1.6f), dp(1.6f), p);
+        p.setStyle(Paint.Style.FILL);
+        c.drawRoundRect(new RectF(cx - s * 0.18f, cy - s * 0.62f, cx + s * 0.18f, cy - s * 0.34f),
+                dp(1), dp(1), p);
+        p.setStyle(Paint.Style.FILL);
     }
 
     private void drawCands(Canvas c) {
         float y0 = topH;
-        RectF bar = new RectF(0, y0, W, y0 + candH);
-        p.setColor(0x0F000000);
-        c.drawRect(bar, p);
+        p.setColor(th.stroke);
+        c.drawRect(0, y0 + candH - dp(0.6f), W, y0 + candH, p);
 
         float x = dp(4);
         String left;
@@ -553,8 +586,8 @@ public class ImeView extends View {
             candRects.add(r);
             boolean first = i == 0 && buf.length() > 0;
             if (first) {
-                p.setColor(th.accent & 0x33FFFFFF);
-                c.drawRoundRect(r, dp(4), dp(4), p);
+                p.setColor(th.accent & 0x26FFFFFF);
+                c.drawRoundRect(r, dp(6), dp(6), p);
             }
             text(c, s, r.centerX(), textY(r, size), size, first ? th.accent : th.text, false);
             x += tw + dp(2);
@@ -588,16 +621,35 @@ public class ImeView extends View {
         }
     }
 
+    private int mix(int a, int b, float t) {
+        return Color.argb(
+                Math.round(Color.alpha(a) + (Color.alpha(b) - Color.alpha(a)) * t),
+                Math.round(Color.red(a) + (Color.red(b) - Color.red(a)) * t),
+                Math.round(Color.green(a) + (Color.green(b) - Color.green(a)) * t),
+                Math.round(Color.blue(a) + (Color.blue(b) - Color.blue(a)) * t));
+    }
+
     private void drawKey(Canvas c, Key k, boolean down) {
         RectF r = new RectF(k.x, k.y, k.x + k.w, k.y + k.h);
+        boolean space = "space".equals(k.act);
+        boolean enter = "enter".equals(k.act);
+        float rad = space ? r.height() / 2f : Math.min(r.height() * 0.32f, dp(9));
+
+        int base = enter ? th.accent : (k.special ? mix(th.key, 0xFF000000, 0.06f) : th.key);
         p.setStyle(Paint.Style.FILL);
-        p.setColor(down ? th.keyPressed : (k.special ? (th.key & 0xB0FFFFFF) : th.key));
-        c.drawRoundRect(r, th.radius, th.radius, p);
-        p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(dp(0.6f));
-        p.setColor(th.stroke);
-        c.drawRoundRect(r, th.radius, th.radius, p);
-        p.setStyle(Paint.Style.FILL);
+        p.setColor(down ? mix(base, 0xFF000000, 0.16f) : base);
+        c.drawRoundRect(r, rad, rad, p);
+
+        if (enter) {
+            text(c, "↵", r.centerX(), textY(r, dp(16)), dp(16), 0xFFFFFFFF, true);
+            return;
+        }
+        if (space) {
+            String lang = "zh".equals(pack.id) ? "中文" : ("en".equals(pack.id) ? "EN"
+                    : (pack.name.length() > 3 ? pack.name.substring(0, 3) : pack.name));
+            text(c, lang, r.centerX(), textY(r, dp(10)), dp(10), th.sub, false);
+            return;
+        }
         float size = dp(14);
         if (k.label.length() >= 3) size = dp(9);
         else if (k.label.length() == 2) size = dp(11);
@@ -610,26 +662,27 @@ public class ImeView extends View {
         float tw = W / (float) SYM_CATS.length;
         for (int i = 0; i < SYM_CATS.length; i++) {
             RectF r = new RectF(i * tw, bodyTop, (i + 1) * tw, bodyTop + tabH);
-            if (i == symCat) {
-                p.setColor(th.accent & 0x33FFFFFF);
-                c.drawRoundRect(r, dp(3), dp(3), p);
-            }
             text(c, SYM_CATS[i], r.centerX(), textY(r, dp(10)), dp(10),
-                    i == symCat ? th.accent : th.sub, false);
+                    i == symCat ? th.accent : th.sub, i == symCat);
+            if (i == symCat) {
+                p.setColor(th.accent);
+                c.drawRoundRect(new RectF(r.centerX() - tw * 0.22f, bodyTop + tabH - dp(2.4f),
+                        r.centerX() + tw * 0.22f, bodyTop + tabH - dp(0.6f)), dp(1), dp(1), p);
+            }
         }
         for (int i = 0; i < zones.size(); i++) {
             Zone z = zones.get(i);
             if (!"symitem".equals(z.act)) continue;
             p.setColor(th.key);
-            c.drawRoundRect(z.r, dp(3), dp(3), p);
+            c.drawRoundRect(z.r, dp(6), dp(6), p);
             text(c, z.arg, z.r.centerX(), textY(z.r, dp(14)), dp(14), th.text, false);
         }
         String[] fl = new String[]{"‹", "›", "⌫", "空格", "↵", "ABC"};
         float fw = W / 6f;
         for (int i = 0; i < 6; i++) {
-            RectF r = new RectF(i * fw, H - dp(24), (i + 1) * fw, H);
-            p.setColor(th.key);
-            c.drawRoundRect(r, dp(3), dp(3), p);
+            RectF r = new RectF(i * fw + dp(1.5f), H - dp(24) + dp(1.5f), (i + 1) * fw - dp(1.5f), H - dp(1.5f));
+            p.setColor(mix(th.key, 0xFF000000, 0.10f));
+            c.drawRoundRect(r, dp(7), dp(7), p);
             float sz = i == 3 ? dp(9) : dp(13);
             text(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub, false);
         }
@@ -640,26 +693,27 @@ public class ImeView extends View {
         float tw = W / (float) EmojiStore.GROUPS.length;
         for (int i = 0; i < EmojiStore.GROUPS.length; i++) {
             RectF r = new RectF(i * tw, bodyTop, (i + 1) * tw, bodyTop + tabH);
-            if (i == emojiCat) {
-                p.setColor(th.accent & 0x33FFFFFF);
-                c.drawRoundRect(r, dp(3), dp(3), p);
-            }
             text(c, EmojiStore.GROUPS[i], r.centerX(), textY(r, dp(9)), dp(9),
-                    i == emojiCat ? th.accent : th.sub, false);
+                    i == emojiCat ? th.accent : th.sub, i == emojiCat);
+            if (i == emojiCat) {
+                p.setColor(th.accent);
+                c.drawRoundRect(new RectF(r.centerX() - tw * 0.22f, bodyTop + tabH - dp(2.2f),
+                        r.centerX() + tw * 0.22f, bodyTop + tabH - dp(0.6f)), dp(1), dp(1), p);
+            }
         }
         for (int i = 0; i < zones.size(); i++) {
             Zone z = zones.get(i);
             if (!"emojiitem".equals(z.act)) continue;
             p.setColor(th.key);
-            c.drawRoundRect(z.r, dp(3), dp(3), p);
+            c.drawRoundRect(z.r, dp(6), dp(6), p);
             text(c, z.arg, z.r.centerX(), textY(z.r, dp(15)), dp(15), th.text, false);
         }
         float fw = W / 7f;
         String[] fl = new String[]{"‹", "搜", "⌫", "空格", "↵", "›", "ABC"};
         for (int i = 0; i < 7; i++) {
-            RectF r = new RectF(i * fw, H - dp(24), (i + 1) * fw, H);
-            p.setColor(th.key);
-            c.drawRoundRect(r, dp(3), dp(3), p);
+            RectF r = new RectF(i * fw + dp(1.5f), H - dp(24) + dp(1.5f), (i + 1) * fw - dp(1.5f), H - dp(1.5f));
+            p.setColor(mix(th.key, 0xFF000000, 0.10f));
+            c.drawRoundRect(r, dp(7), dp(7), p);
             float sz = i == 3 ? dp(9) : dp(12);
             text(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub, false);
         }
@@ -676,9 +730,9 @@ public class ImeView extends View {
                 int idx = base + i;
                 if (idx >= clipItems.size()) break;
                 ClipStore.Item it = clipItems.get(idx);
-                RectF r = new RectF(dp(2), bodyTop + i * rh + dp(1), W - dp(2), bodyTop + (i + 1) * rh - dp(1));
+                RectF r = new RectF(dp(3), bodyTop + i * rh + dp(1.5f), W - dp(3), bodyTop + (i + 1) * rh - dp(1.5f));
                 p.setColor(th.key);
-                c.drawRoundRect(r, dp(4), dp(4), p);
+                c.drawRoundRect(r, dp(8), dp(8), p);
                 // 勾选框
                 RectF cb = new RectF(dp(5), r.centerY() - dp(8), dp(21), r.centerY() + dp(8));
                 p.setStyle(Paint.Style.STROKE);
@@ -735,19 +789,24 @@ public class ImeView extends View {
     }
 
     private void drawPopup(Canvas c) {
-        p.setColor(0xF21A1E26);
-        c.drawRoundRect(popupRect, dp(6), dp(6), p);
+        RectF shadow = new RectF(popupRect);
+        shadow.offset(0, dp(1.5f));
+        p.setColor(0x44000000);
+        c.drawRoundRect(shadow, dp(11), dp(11), p);
+        p.setColor(mix(th.bg2, 0xFFFFFFFF, 0.10f));
+        c.drawRoundRect(popupRect, dp(10), dp(10), p);
         p.setStyle(Paint.Style.STROKE);
-        p.setStrokeWidth(dp(0.8f));
-        p.setColor(th.accent & 0x88FFFFFF);
-        c.drawRoundRect(popupRect, dp(6), dp(6), p);
+        p.setStrokeWidth(dp(1.1f));
+        p.setColor(th.accent);
+        c.drawRoundRect(popupRect, dp(10), dp(10), p);
         p.setStyle(Paint.Style.FILL);
         for (int i = 0; i < popupOpts.size(); i++) {
             RectF r = new RectF(popupRect.left + i * popupCell, popupRect.top,
                     popupRect.left + (i + 1) * popupCell, popupRect.bottom);
             if (i == popupSel) {
-                p.setColor(th.accent & 0x55FFFFFF);
-                c.drawRoundRect(r, dp(5), dp(5), p);
+                p.setColor(th.accent & 0x33FFFFFF);
+                c.drawRoundRect(new RectF(r.left + dp(2), r.top + dp(2), r.right - dp(2), r.bottom - dp(2)),
+                        dp(8), dp(8), p);
             }
             String s = popupOpts.get(i);
             float sz = s.length() > 1 ? dp(13) : dp(19);
