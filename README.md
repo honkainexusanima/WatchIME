@@ -3,7 +3,7 @@
 Android 手表中文输入法，纯 Java 手写 Canvas 键盘，无第三方依赖，适配 240×320、240×240 等小屏。
 
 - 包名：`com.wanyu.ime`
-- 版本：1.10.0（versionCode 25），安装包 713KB，码表与手写模板按需下载
+- 版本：1.10.1（versionCode 26），安装包 713KB，码表与手写模板按需下载
 - 最低系统：Android 5.0（API 21）
 
 ## 功能
