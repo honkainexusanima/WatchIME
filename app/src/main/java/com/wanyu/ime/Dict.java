@@ -49,6 +49,7 @@ public final class Dict {
     private final HashSet<String> syllables = new HashSet<String>();
     private final HashMap<Character, int[]> byFirst = new HashMap<Character, int[]>();
     private final HashMap<Integer, String> charPy = new HashMap<Integer, String>();
+    private final HashMap<Integer, Integer> charRank = new HashMap<Integer, Integer>();
     private final HashMap<Character, Character> t2s = new HashMap<Character, Character>();
     private final HashMap<String, String> tsp = new HashMap<String, String>();
     private final HashMap<String, String> pool = new HashMap<String, String>();
@@ -121,6 +122,24 @@ public final class Dict {
             + "谢谢你 30000 早上好 20000 晚安 15000 我没事 12000 好不好 20000 是不是 30000 "
             + "在哪里 20000 干什么 25000 怎么办 25000 多少钱 25000 几点 15000 可以吗 20000";
 
+    /** 单字词频校正：按 assets/charrank.txt 的常用字排序重排单字频次，表外的生僻字压到很低。 */
+    private void calibrateChars(ArrayList<Row> rows) {
+        if (charRank.size() == 0) return;
+        for (int i = 0; i < rows.size(); i++) {
+            Row r = rows.get(i);
+            if (r.r) continue;
+            if (r.w.codePointCount(0, r.w.length()) != 1) continue;
+            Integer rk = charRank.get(Integer.valueOf(r.w.codePointAt(0)));
+            int f2;
+            if (rk != null) {
+                f2 = (int) Math.max(60L, Math.round(130000.0 * Math.pow(0.998, rk.intValue())));
+            } else {
+                f2 = Math.min(r.f, 500);
+            }
+            if (f2 != r.f) rows.set(i, new Row(r.p, r.w, f2, r.r));
+        }
+    }
+
     private void addCommon(ArrayList<Row> rows) {
         HashSet<String> have = new HashSet<String>();
         for (int i = 0; i < rows.size(); i++) have.add(rows.get(i).w);
@@ -188,6 +207,7 @@ public final class Dict {
     private void load() throws Exception {
         long t0 = System.currentTimeMillis();
         loadCharPy();
+        loadCharRank();
         ArrayList<Row> rows = new ArrayList<Row>(190000);
         readIdx(Net.gzipReader(ctx, "py.idx.gz"), rows);
 
@@ -217,6 +237,7 @@ public final class Dict {
             rows.add(new Row(e.getValue(), new String(Character.toChars(cp)), 0, true));
         }
 
+        calibrateChars(rows);
         addCommon(rows);
         bumpCommon(rows);
         Collections.sort(rows, CMP);
@@ -379,6 +400,31 @@ public final class Dict {
         br.close();
     }
 
+    /** 常用字排序表：一行连写，越靠前越常用。 */
+    private void loadCharRank() {
+        try {
+            BufferedReader br = new BufferedReader(new InputStreamReader(
+                    ctx.getAssets().open("charrank.txt"), "UTF-8"), 16384);
+            StringBuilder sb = new StringBuilder(4096);
+            String line;
+            while ((line = br.readLine()) != null) sb.append(line);
+            br.close();
+            int rank = 0;
+            for (int o = 0; o < sb.length(); ) {
+                int cp = sb.codePointAt(o);
+                o += Character.charCount(cp);
+                if (Character.isWhitespace(cp)) continue;
+                if (!charRank.containsKey(Integer.valueOf(cp))) {
+                    charRank.put(Integer.valueOf(cp), Integer.valueOf(rank));
+                }
+                rank++;
+            }
+            Log.i(TAG, "charrank " + rank);
+        } catch (Exception e) {
+            Log.w(TAG, "charrank", e);
+        }
+    }
+
     private void loadCharPy() {
         try {
             BufferedReader br = new BufferedReader(new InputStreamReader(ctx.getAssets().open("charpy.txt"), "UTF-8"));
@@ -472,13 +518,24 @@ public final class Dict {
         }
         int commonCap = rareOn ? 68 : 80;
         hasExact = ne > 0;
-        for (int i = 0; i < ne && out.size() < commonCap; i++) {
-            String w = word[exact[i]];
-            if (!out.contains(w)) out.add(w);
-        }
-        for (int i = 0; i < np && out.size() < commonCap; i++) {
-            String w = word[pref[i]];
-            if (!out.contains(w)) out.add(w);
+        if (input.length() == 1) {
+            // 单字母没有“整音节优先”的意义（嗯、呣 这类字本身就是单音节），一律按词频排
+            int a = 0, b = 0;
+            while (out.size() < commonCap && (a < ne || b < np)) {
+                String w;
+                if (b >= np || (a < ne && freq[exact[a]] >= freq[pref[b]])) w = word[exact[a++]];
+                else w = word[pref[b++]];
+                if (!out.contains(w)) out.add(w);
+            }
+        } else {
+            for (int i = 0; i < ne && out.size() < commonCap; i++) {
+                String w = word[exact[i]];
+                if (!out.contains(w)) out.add(w);
+            }
+            for (int i = 0; i < np && out.size() < commonCap; i++) {
+                String w = word[pref[i]];
+                if (!out.contains(w)) out.add(w);
+            }
         }
         // 简拼：nh → 你好；无候选时逐字首字母组合 nhm → 你好吗
         if (input.length() >= 2 && out.size() < 64) {
