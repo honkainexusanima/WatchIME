@@ -52,6 +52,7 @@ public class SettingsActivity extends Activity {
         String sha;
         String url;
         String url2;
+        String group;
     }
 
     private interface IndexCb {
@@ -580,25 +581,74 @@ public class SettingsActivity extends Activity {
     private void downloadDicts() {
         downloadList("dicts/", "下载词库", new IndexCb() {
             public void onList(ArrayList<DlItem> items) {
+                // 词库数量多，先按分类（古诗/历史/物理…）选一层，再选具体词库包
+                java.util.LinkedHashMap<String, ArrayList<DlItem>> gs =
+                        new java.util.LinkedHashMap<String, ArrayList<DlItem>>();
+                for (int i = 0; i < items.size(); i++) {
+                    DlItem d = items.get(i);
+                    String g = d.group == null || d.group.length() == 0 ? "其他" : d.group;
+                    ArrayList<DlItem> bucket = gs.get(g);
+                    if (bucket == null) {
+                        bucket = new ArrayList<DlItem>();
+                        gs.put(g, bucket);
+                    }
+                    bucket.add(d);
+                }
+                if (gs.size() > 1) {
+                    final String[] gnames = gs.keySet().toArray(new String[0]);
+                    String[] labels = new String[gnames.length];
+                    for (int i = 0; i < gnames.length; i++) {
+                        labels[i] = gnames[i] + "（" + gs.get(gnames[i]).size() + "）";
+                    }
+                    final java.util.LinkedHashMap<String, ArrayList<DlItem>> fgs = gs;
+                    new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("词库分类")
+                            .setItems(labels, new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d0, int which) {
+                                    String g = gnames[which];
+                                    showDownloadChooser(g, fgs.get(g), new DownloadAction() {
+                                        public void onPick(final DlItem it) {
+                                            pickDict(it);
+                                        }
+                                    });
+                                }
+                            })
+                            .setNegativeButton("取消", null).show();
+                    return;
+                }
                 showDownloadChooser("选择词库", items, new DownloadAction() {
                     public void onPick(final DlItem it) {
                         File dst = new File(new File(getFilesDir(), "dicts"), it.file);
                         downloadWithProgress(it, dst, new Runnable() {
                             public void run() {
-                                try {
-                                    String s = ThemeStore.read(new File(new File(getFilesDir(), "dicts"), it.file));
-                                    int n = Dict.get(SettingsActivity.this).importWords(s);
-                                    Toast.makeText(SettingsActivity.this, "已导入 " + n + " 条", Toast.LENGTH_LONG).show();
-                                    refreshRows();
-                                } catch (Exception e) {
-                                    Toast.makeText(SettingsActivity.this, "导入失败", Toast.LENGTH_SHORT).show();
-                                }
+                                importDictFile(it.file);
                             }
                         });
                     }
                 });
             }
         });
+    }
+
+    /** 下载并导入单个词库包（分类入口与平铺入口共用）。 */
+    private void pickDict(final DlItem it) {
+        File dst = new File(new File(getFilesDir(), "dicts"), it.file);
+        downloadWithProgress(it, dst, new Runnable() {
+            public void run() {
+                importDictFile(it.file);
+            }
+        });
+    }
+
+    private void importDictFile(String file) {
+        try {
+            String s = ThemeStore.read(new File(new File(getFilesDir(), "dicts"), file));
+            int n = Dict.get(SettingsActivity.this).importWords(s);
+            Toast.makeText(SettingsActivity.this, "已导入 " + n + " 条", Toast.LENGTH_LONG).show();
+            refreshRows();
+        } catch (Exception e) {
+            Toast.makeText(SettingsActivity.this, "导入失败", Toast.LENGTH_SHORT).show();
+        }
     }
 
     /** 扩展词库：下载后并入拼音索引（不是用户词），补齐低频词汇。 */
@@ -854,6 +904,7 @@ public class SettingsActivity extends Activity {
                             d.ver = it.optInt("ver", 1);
                             d.url = it.optString("url", App.RAW + path + d.file);
                             d.url2 = App.RAW + path + d.file;
+                            d.group = it.optString("group", "");
                             d.key = path + d.file;
                             if (d.file.length() > 0) items.add(d);
                         }
