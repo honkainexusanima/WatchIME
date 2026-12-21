@@ -48,6 +48,27 @@ public class SettingsActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private LinearLayout list;
     private ScrollView scroll;
+    private TextView barTitle;
+
+    // 页内导航：空串是首页，其余是二级页；stack 记录来路，返回键逐层退
+    private static final String P_LANG = "lang", P_THEME = "theme", P_PREFS = "prefs",
+            P_CORRECT = "correct", P_FONT = "font", P_FONTDOWN = "fontdown", P_DICT = "dict",
+            P_USERWORDS = "userwords", P_CLIP = "clip", P_EMOJI = "emoji", P_ADV = "advanced",
+            P_DIAG = "diag", P_UPDATE = "update", P_ABOUT = "about", P_DL = "dl",
+            P_DICTGROUP = "dictgroup";
+    private String page = "";
+    private final ArrayList<String> stack = new ArrayList<String>();
+    private String dlTitle = "";
+    private ArrayList<DlItem> dlItems;
+    private DownloadAction dlAction;
+    private String catTitle = "";
+    private java.util.LinkedHashMap<String, ArrayList<DlItem>> cats;
+    private String diagText;
+    private boolean diagRunning;
+    private UpdateChecker.Info updInfo;
+    private String updErr;
+    private boolean updLoading;
+    private android.graphics.Typeface pendingFont;
 
     private final class DlItem {
         String name;
@@ -74,7 +95,7 @@ public class SettingsActivity extends Activity {
         String focus = getIntent() == null ? null : getIntent().getStringExtra("focus");
         if ("lang".equals(focus)) ui.postDelayed(new Runnable() {
             public void run() {
-                langDialog();
+                openPage(P_LANG);
             }
         }, 300);
     }
@@ -102,17 +123,17 @@ public class SettingsActivity extends Activity {
         back.setClickable(true);
         back.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) {
-                finish();
+                backPage();
             }
         });
         bar.addView(back);
 
-        TextView title = new TextView(this);
-        title.setText("设置");
-        title.setTextColor(0xFFE8EDF5);
-        title.setTextSize(14);
-        title.setPadding(dp(4), 0, 0, 0);
-        bar.addView(title);
+        barTitle = new TextView(this);
+        barTitle.setText("设置");
+        barTitle.setTextColor(0xFFE8EDF5);
+        barTitle.setTextSize(14);
+        barTitle.setPadding(dp(4), 0, 0, 0);
+        bar.addView(barTitle);
 
         View gap = new View(this);
         gap.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
@@ -141,6 +162,48 @@ public class SettingsActivity extends Activity {
         rebuildRows();
     }
 
+    private String titleOf(String p) {
+        if (P_LANG.equals(p)) return "语言与输入方式";
+        if (P_THEME.equals(p)) return "主题";
+        if (P_PREFS.equals(p)) return "偏好设置";
+        if (P_CORRECT.equals(p)) return "文字纠正";
+        if (P_FONT.equals(p)) return "字体";
+        if (P_FONTDOWN.equals(p)) return "下载字体";
+        if (P_DICT.equals(p)) return "词典";
+        if (P_USERWORDS.equals(p)) return "用户词";
+        if (P_CLIP.equals(p)) return "剪贴板";
+        if (P_EMOJI.equals(p)) return "表情符号";
+        if (P_ADV.equals(p)) return "高级";
+        if (P_DIAG.equals(p)) return "下载线路";
+        if (P_UPDATE.equals(p)) return "软件更新";
+        if (P_ABOUT.equals(p)) return "关于";
+        if (P_DL.equals(p)) return dlTitle;
+        if (P_DICTGROUP.equals(p)) return catTitle;
+        return "设置";
+    }
+
+    private void openPage(String p) {
+        stack.add(page);
+        page = p;
+        rebuildRows();
+        scroll.scrollTo(0, 0);
+    }
+
+    private void backPage() {
+        if (stack.isEmpty()) {
+            finish();
+            return;
+        }
+        page = stack.remove(stack.size() - 1);
+        rebuildRows();
+        scroll.scrollTo(0, 0);
+    }
+
+    @Override
+    public void onBackPressed() {
+        backPage();
+    }
+
     /** 只重建列表内容，保留滚动位置与头部。 */
     private void refreshRows() {
         final int keep = scroll.getScrollY();
@@ -154,34 +217,40 @@ public class SettingsActivity extends Activity {
 
     private void rebuildRows() {
         list.removeAllViews();
+        String title = page.length() == 0 ? "腕语输入法" : titleOf(page);
+        if (barTitle != null) barTitle.setText(page.length() == 0 ? "设置" : titleOf(page));
 
-        // 大标题（Gboard 的 Settings 大字）
         TextView big = new TextView(this);
-        big.setText("腕语输入法");
+        big.setText(title);
         big.setTextColor(0xFFF3F6FA);
         big.setTextSize(21);
         big.setPadding(dp(6), dp(6), 0, dp(4));
         list.addView(big);
 
-        // 组 1：键盘
+        if (page.length() == 0) buildHome();
+        else buildPage();
+    }
+
+    private void buildHome() {
         LinearLayout g1 = group();
         row(g1, IconView.LANG, "语言与输入方式", currentLangLabel(), new View.OnClickListener() {
             public void onClick(View v) {
-                langDialog();
+                openPage(P_LANG);
             }
         });
         row(g1, IconView.THEME, "主题", Prefs.theme(SettingsActivity.this),
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        themeDialog();
+                        openPage(P_THEME);
                     }
                 });
         row(g1, IconView.TUNE, "偏好设置",
                 "大小 " + Math.round(Prefs.scale(SettingsActivity.this) * 100) + "%，高度 "
-                        + Math.round(Prefs.heightScale(SettingsActivity.this) * 100) + "%，振动 " + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
+                        + Math.round(Prefs.heightScale(SettingsActivity.this) * 100) + "%，振动 "
+                        + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        prefsDialog();
+                        openPage(P_PREFS);
                     }
                 });
         row(g1, IconView.CHECK, "文字纠正",
@@ -190,23 +259,22 @@ public class SettingsActivity extends Activity {
                         + "，联想 " + (Prefs.assoc(SettingsActivity.this) ? "开" : "关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        correctDialog();
+                        openPage(P_CORRECT);
                     }
                 });
         row(g1, IconView.FONT, "字体", fontLabel(), new View.OnClickListener() {
             public void onClick(View v) {
-                fontDialog();
+                openPage(P_FONT);
             }
         });
         list.addView(g1);
 
-        // 组 2：词库、剪贴板、表情
         LinearLayout g2 = group();
         row(g2, IconView.BOOK, "词典",
                 "用户词 " + Dict.get(this).userWords().size() + " 条，在线 40 个包",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        dictDialog();
+                        openPage(P_DICT);
                     }
                 });
         row(g2, IconView.CLIP, "剪贴板",
@@ -214,45 +282,524 @@ public class SettingsActivity extends Activity {
                         + (Prefs.autoClip(this) ? " 开" : " 关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        clipDialog();
+                        openPage(P_CLIP);
                     }
                 });
-        row(g2, IconView.EMOJI, "表情符号",
-                EmojiStore.GROUPS.length + " 组，可搜索",
+        row(g2, IconView.EMOJI, "表情符号", EmojiStore.GROUPS.length + " 组，可搜索",
                 new View.OnClickListener() {
                     public void onClick(View v) {
-                        new AlertDialog.Builder(SettingsActivity.this,
-                                android.R.style.Theme_Material_Dialog_Alert)
-                                .setTitle("表情符号")
-                                .setMessage("共 " + EmojiStore.get(SettingsActivity.this).size() + " 个，" + EmojiStore.GROUPS.length
-                                        + " 组：表情、人物、动物、食物、出行、活动、物品、符号、旗帜。\n"
-                                        + "输入时点顶栏表情键呼出，底部「搜索」按关键词查找。")
-                                .setPositiveButton("知道了", null).show();
+                        openPage(P_EMOJI);
                     }
                 });
         list.addView(g2);
 
-        // 组 3：高级与关于
         LinearLayout g3 = group();
-        row(g3, IconView.ADV, "高级", "诊断、更新、启用",
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        advancedDialog();
-                    }
-                });
-        row(g3, IconView.INFO, "关于", "v" + versionLabel(),
-                new View.OnClickListener() {
-                    public void onClick(View v) {
-                        new AlertDialog.Builder(SettingsActivity.this,
-                                android.R.style.Theme_Material_Dialog_Alert)
-                                .setTitle("关于腕语输入法")
-                                .setMessage("版本 " + versionLabel() + "\n拼音词库 18 万条，表情 1923 个。\n"
-                                        + "更新、字体、主题、词库来自 GitHub。")
-                                .setPositiveButton("关闭", null).show();
-                    }
-                });
+        row(g3, IconView.ADV, "高级", "诊断、更新、启用", new View.OnClickListener() {
+            public void onClick(View v) {
+                openPage(P_ADV);
+            }
+        });
+        row(g3, IconView.INFO, "关于", "v" + versionLabel(), new View.OnClickListener() {
+            public void onClick(View v) {
+                openPage(P_ABOUT);
+            }
+        });
         list.addView(g3);
+    }
 
+    private void buildPage() {
+        if (P_LANG.equals(page)) pageLang();
+        else if (P_THEME.equals(page)) pageTheme();
+        else if (P_PREFS.equals(page)) pagePrefs();
+        else if (P_CORRECT.equals(page)) pageCorrect();
+        else if (P_FONT.equals(page)) pageFont();
+        else if (P_FONTDOWN.equals(page)) pageFontDownload();
+        else if (P_DICT.equals(page)) pageDict();
+        else if (P_USERWORDS.equals(page)) pageUserWords();
+        else if (P_CLIP.equals(page)) pageClip();
+        else if (P_EMOJI.equals(page)) pageEmoji();
+        else if (P_ADV.equals(page)) pageAdvanced();
+        else if (P_DIAG.equals(page)) pageDiag();
+        else if (P_UPDATE.equals(page)) pageUpdate();
+        else if (P_ABOUT.equals(page)) pageAbout();
+        else if (P_DL.equals(page)) pageChooser();
+        else if (P_DICTGROUP.equals(page)) pageDictGroup();
+    }
+
+    private void sectionLabel(String text) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(0xFF7C8798);
+        t.setTextSize(9);
+        t.setPadding(dp(8), dp(10), 0, dp(2));
+        list.addView(t);
+    }
+
+    /** 说明用的一段文字，放在分组卡片里。 */
+    private void note(String text) {
+        LinearLayout g = group();
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextColor(0xFF9AA4B4);
+        t.setTextSize(9);
+        t.setLineSpacing(dp(2), 1f);
+        t.setPadding(dp(10), dp(9), dp(10), dp(9));
+        g.addView(t);
+        list.addView(g);
+    }
+
+    // ---------------- 二级页内容 ----------------
+
+    private void pageLang() {
+        ArrayList<LangPack> packs = LangPack.installed(this);
+        sectionLabel("已安装");
+        LinearLayout g = group();
+        for (int i = 0; i < packs.size(); i++) {
+            final LangPack pk = packs.get(i);
+            final boolean cur = pk.id.equals(Prefs.lang(this));
+            rowMarked(g, IconView.LANG, pk.name, cur ? "当前使用" : "点按切换为当前", cur,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            Prefs.setLang(SettingsActivity.this, pk.id);
+                            refreshRows();
+                        }
+                    });
+        }
+        list.addView(g);
+        LinearLayout g2 = group();
+        row(g2, IconView.DOWN, "下载更多语言/输入方式", "从 GitHub 取语言包",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        downloadLangs();
+                    }
+                });
+        list.addView(g2);
+    }
+
+    private void pageTheme() {
+        ArrayList<String> themes = ThemeStore.installed(this);
+        sectionLabel("已安装");
+        LinearLayout g = group();
+        for (int i = 0; i < themes.size(); i++) {
+            final String name = themes.get(i);
+            final boolean cur = name.equals(Prefs.theme(this));
+            rowMarked(g, IconView.THEME, name, cur ? "当前使用" : "点按切换为当前", cur,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            Prefs.setTheme(SettingsActivity.this, name);
+                            refreshRows();
+                        }
+                    });
+        }
+        list.addView(g);
+        LinearLayout g2 = group();
+        row(g2, IconView.DOWN, "下载更多主题", "从 GitHub 取主题包", new View.OnClickListener() {
+            public void onClick(View v) {
+                downloadThemes();
+            }
+        });
+        list.addView(g2);
+    }
+
+    private void pagePrefs() {
+        sectionLabel("键盘尺寸");
+        LinearLayout g = group();
+        sliderRow(g, IconView.TUNE, "键盘大小", 60, 145, Math.round(Prefs.scale(this) * 100), "%",
+                new NumSink() {
+                    public void set(int v) {
+                        Prefs.setScale(SettingsActivity.this, v / 100f);
+                    }
+                });
+        sliderRow(g, IconView.TUNE, "键盘高度", 70, 130, Math.round(Prefs.heightScale(this) * 100), "%",
+                new NumSink() {
+                    public void set(int v) {
+                        Prefs.setHeightScale(SettingsActivity.this, v / 100f);
+                    }
+                });
+        list.addView(g);
+        note("拖动滑块每 1% 一档，两侧的 － ＋ 按住可连续微调。");
+
+        sectionLabel("反馈");
+        LinearLayout g2 = group();
+        rowToggle(g2, IconView.TUNE, "按键振动", Prefs.vib(this) ? "已开启" : "已关闭", Prefs.vib(this),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setVib(SettingsActivity.this, !Prefs.vib(SettingsActivity.this));
+                        refreshRows();
+                    }
+                });
+        list.addView(g2);
+    }
+
+    private void pageCorrect() {
+        sectionLabel("输出");
+        LinearLayout g = group();
+        rowToggle(g, IconView.CHECK, "繁体输出", Prefs.trad(this) ? "输入简体，候选里给繁体" : "已关闭",
+                Prefs.trad(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setTrad(SettingsActivity.this, !Prefs.trad(SettingsActivity.this));
+                        refreshRows();
+                    }
+                });
+        rowToggle(g, IconView.CHECK, "生僻字候选", Prefs.rare(this) ? "同音生僻字也进候选" : "已关闭",
+                Prefs.rare(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setRare(SettingsActivity.this, !Prefs.rare(SettingsActivity.this));
+                        refreshRows();
+                    }
+                });
+        rowToggle(g, IconView.CHECK, "连续联想", Prefs.assoc(this) ? "上屏后继续给下一个词" : "已关闭",
+                Prefs.assoc(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setAssoc(SettingsActivity.this, !Prefs.assoc(SettingsActivity.this));
+                        refreshRows();
+                    }
+                });
+        list.addView(g);
+    }
+
+    private void pageFont() {
+        final ArrayList<String> installed = FontStore.installed(this);
+        sectionLabel("已安装");
+        LinearLayout g = group();
+        rowMarked(g, IconView.FONT, "系统默认", "跟着手表走",
+                Prefs.font(this) == null || Prefs.font(this).length() == 0,
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setFont(SettingsActivity.this, "");
+                        refreshRows();
+                    }
+                });
+        for (int i = 0; i < installed.size(); i++) {
+            final String file = installed.get(i);
+            FontStore.Item it = FontStore.find(file);
+            final boolean cur = file.equals(Prefs.font(this));
+            rowMarked(g, IconView.FONT, it == null ? file : it.name, cur ? "当前使用" : "已安装", cur,
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            Prefs.setFont(SettingsActivity.this, file);
+                            refreshRows();
+                        }
+                    });
+        }
+        list.addView(g);
+        LinearLayout g2 = group();
+        row(g2, IconView.DOWN, "下载字体", "从 GitHub 取字体文件", new View.OnClickListener() {
+            public void onClick(View v) {
+                openPage(P_FONTDOWN);
+            }
+        });
+        row(g2, IconView.FONT, "导入本地字体", "选择 ttf / otf 文件", new View.OnClickListener() {
+            public void onClick(View v) {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("*/*");
+                startActivityForResult(i, REQ_FONT);
+            }
+        });
+        list.addView(g2);
+    }
+
+    private void pageFontDownload() {
+        ArrayList<FontStore.Item> rest = new ArrayList<FontStore.Item>();
+        for (int i = 0; i < FontStore.ITEMS.length; i++) {
+            if (FontStore.fileOf(this, FontStore.ITEMS[i].file).exists()) continue;
+            rest.add(FontStore.ITEMS[i]);
+        }
+        if (rest.isEmpty()) {
+            note("全部字体都已安装。");
+            return;
+        }
+        sectionLabel("可下载 " + rest.size() + " 款");
+        LinearLayout g = group();
+        for (int i = 0; i < rest.size(); i++) {
+            final FontStore.Item it = rest.get(i);
+            row(g, IconView.FONT, it.name, it.label(), new View.OnClickListener() {
+                public void onClick(View v) {
+                    downloadFontItem(it);
+                }
+            });
+        }
+        list.addView(g);
+    }
+
+    private void pageDict() {
+        sectionLabel("用户词");
+        LinearLayout g = group();
+        row(g, IconView.BOOK, "用户词", Dict.get(this).userWords().size() + " 条，可逐条删除",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openPage(P_USERWORDS);
+                    }
+                });
+        row(g, IconView.BOOK, "添加用户词", "手动加词，可自带拼音", new View.OnClickListener() {
+            public void onClick(View v) {
+                addUserWordDialog();
+            }
+        });
+        list.addView(g);
+
+        sectionLabel("词库包");
+        LinearLayout g2 = group();
+        row(g2, IconView.DOWN, "下载词库", "古诗、时政、物理、游戏等 40 个包", new View.OnClickListener() {
+            public void onClick(View v) {
+                downloadDicts();
+            }
+        });
+        row(g2, IconView.DOWN, "扩展词库", "并入拼音索引，补低频词", new View.OnClickListener() {
+            public void onClick(View v) {
+                packsDialog();
+            }
+        });
+        row(g2, IconView.BOOK, "导入词库文件", "从本地选 txt", new View.OnClickListener() {
+            public void onClick(View v) {
+                pickDictFile();
+            }
+        });
+        list.addView(g2);
+
+        sectionLabel("清理");
+        LinearLayout g3 = group();
+        row(g3, IconView.ADV, "清空用户词", "只删用户加的，不动内置词库", new View.OnClickListener() {
+            public void onClick(View v) {
+                final Dict dict = Dict.get(SettingsActivity.this);
+                new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
+                        .setTitle("清空用户词")
+                        .setMessage("将删除全部 " + dict.userWords().size() + " 条用户词，确定？")
+                        .setPositiveButton("清空", new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d2, int w) {
+                                ArrayList<Dict.UserWord> l = new ArrayList<Dict.UserWord>(dict.userWords());
+                                for (int i = 0; i < l.size(); i++) dict.removeUserWord(l.get(i).text);
+                                refreshRows();
+                            }
+                        })
+                        .setNegativeButton("取消", null).show();
+            }
+        });
+        list.addView(g3);
+    }
+
+    private void pageUserWords() {
+        ArrayList<Dict.UserWord> words = new ArrayList<Dict.UserWord>(Dict.get(this).userWords());
+        if (words.isEmpty()) {
+            note("还没有用户词。在上一页点「添加用户词」，或者下载词库包。");
+            return;
+        }
+        sectionLabel("共 " + words.size() + " 条，点按删除");
+        LinearLayout g = group();
+        int n = Math.min(words.size(), 200);
+        for (int i = 0; i < n; i++) {
+            final String w = words.get(i).text;
+            String py = words.get(i).py;
+            row(g, IconView.BOOK, w, py, new View.OnClickListener() {
+                public void onClick(View v) {
+                    new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
+                            .setTitle("删除「" + w + "」？")
+                            .setPositiveButton("删除", new DialogInterface.OnClickListener() {
+                                public void onClick(DialogInterface d2, int x) {
+                                    Dict.get(SettingsActivity.this).removeUserWord(w);
+                                    refreshRows();
+                                }
+                            })
+                            .setNegativeButton("取消", null).show();
+                }
+            });
+        }
+        list.addView(g);
+        if (words.size() > n) note("只列出前 " + n + " 条，其余仍在词库里。");
+    }
+
+    private void pageClip() {
+        sectionLabel("容量");
+        LinearLayout g = group();
+        sliderRow(g, IconView.CLIP, "条数上限", 5, 200, Prefs.clipMax(this), " 条", new NumSink() {
+            public void set(int v) {
+                Prefs.setClipMax(SettingsActivity.this, v);
+            }
+        });
+        list.addView(g);
+        note("超出上限时，最早的暂存条目先被顶掉；永久保存的条目不计入上限。");
+
+        sectionLabel("行为");
+        LinearLayout g2 = group();
+        rowToggle(g2, IconView.CLIP, "自动保存复制内容", Prefs.autoClip(this) ? "复制后自动进暂存" : "已关闭",
+                Prefs.autoClip(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setAutoClip(SettingsActivity.this, !Prefs.autoClip(SettingsActivity.this));
+                        refreshRows();
+                    }
+                });
+        row(g2, IconView.ADV, "清空暂存", "永久保存的条目留下", new View.OnClickListener() {
+            public void onClick(View v) {
+                ArrayList<ClipStore.Item> l = ClipStore.load(SettingsActivity.this);
+                ClipStore.clearTemp(SettingsActivity.this, l);
+                Toast.makeText(SettingsActivity.this, "已清空暂存", Toast.LENGTH_SHORT).show();
+            }
+        });
+        list.addView(g2);
+    }
+
+    private void pageEmoji() {
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < EmojiStore.GROUPS.length; i++) {
+            if (i > 0) sb.append("、");
+            sb.append(EmojiStore.GROUPS[i]);
+        }
+        sectionLabel("内容");
+        LinearLayout g = group();
+        rowStatic(g, IconView.EMOJI, EmojiStore.get(this).size() + " 个",
+                EmojiStore.GROUPS.length + " 组：" + sb);
+        rowStatic(g, IconView.EMOJI, "搜索", "表情页底部「搜索」，输关键词或 emoji 名");
+        rowStatic(g, IconView.EMOJI, "呼出方式", "输入时点顶栏表情键");
+        list.addView(g);
+    }
+
+    private void pageAdvanced() {
+        sectionLabel("排查");
+        LinearLayout g = group();
+        row(g, IconView.ADV, "下载线路", "逐个测豆包 CDN、jsDelivr、raw、API", new View.OnClickListener() {
+            public void onClick(View v) {
+                diagText = null;
+                diagRunning = false;
+                openPage(P_DIAG);
+            }
+        });
+        row(g, IconView.ADV, "软件更新", "当前 v" + versionLabel(), new View.OnClickListener() {
+            public void onClick(View v) {
+                updInfo = null;
+                updErr = null;
+                updLoading = false;
+                openPage(P_UPDATE);
+            }
+        });
+        list.addView(g);
+
+        sectionLabel("启用");
+        LinearLayout g2 = group();
+        row(g2, IconView.CHECK, "启用输入法", "去系统设置里勾选并设为当前", new View.OnClickListener() {
+            public void onClick(View v) {
+                showEnableGuide();
+            }
+        });
+        list.addView(g2);
+    }
+
+    private void pageDiag() {
+        if (diagText == null) {
+            note(diagRunning ? "正在测速…" : "准备测试…");
+            if (!diagRunning) {
+                diagRunning = true;
+                startDiag();
+            }
+            return;
+        }
+        String[] lines = diagText.split("\n");
+        sectionLabel("结果");
+        LinearLayout g = group();
+        for (int i = 0; i < lines.length; i++) {
+            if (lines[i].length() == 0) continue;
+            rowStatic(g, IconView.ADV, lines[i], null);
+        }
+        list.addView(g);
+    }
+
+    private void pageUpdate() {
+        if (updInfo == null && updErr == null) {
+            note(updLoading ? "正在检查…" : "准备检查…");
+            if (!updLoading) {
+                updLoading = true;
+                startUpdateCheck();
+            }
+            return;
+        }
+        if (updErr != null) {
+            sectionLabel("检查失败");
+            LinearLayout g = group();
+            rowStatic(g, IconView.INFO, updErr, null);
+            list.addView(g);
+            return;
+        }
+        final UpdateChecker.Info info = updInfo;
+        int cur = App.VERSION_CODE;
+        try {
+            cur = getPackageManager().getPackageInfo(getPackageName(), 0).versionCode;
+        } catch (Exception ignored) {
+        }
+        sectionLabel("版本");
+        LinearLayout g = group();
+        rowStatic(g, IconView.INFO, "当前 " + App.VERSION_NAME, null);
+        rowStatic(g, IconView.INFO, "最新 " + info.versionName,
+                info.size > 0 ? "包体 " + FontStore.sizeLabel(info.size) : null);
+        if (info.notes != null && info.notes.length() > 0) {
+            rowStatic(g, IconView.INFO, "更新说明", info.notes);
+        }
+        list.addView(g);
+        if (info.versionCode > cur) {
+            LinearLayout g2 = group();
+            row(g2, IconView.DOWN, "下载并安装 " + info.versionName, "下载完直接拉起安装",
+                    new View.OnClickListener() {
+                        public void onClick(View v) {
+                            downloadUpdate(info);
+                        }
+                    });
+            list.addView(g2);
+        } else {
+            note("已是最新版本。");
+        }
+    }
+
+    private void pageAbout() {
+        sectionLabel("版本");
+        LinearLayout g = group();
+        rowStatic(g, IconView.INFO, "腕语输入法 v" + versionLabel(), "包名 com.wanyu.ime");
+        rowStatic(g, IconView.INFO, "拼音词库 8 万词条", "表情 " + EmojiStore.get(this).size() + " 个");
+        list.addView(g);
+        sectionLabel("资源来源");
+        LinearLayout g2 = group();
+        rowStatic(g2, IconView.INFO, "GitHub", "词库、字体、主题、语言包、软件更新都从这里取");
+        list.addView(g2);
+    }
+
+    private void pageChooser() {
+        if (dlItems == null || dlItems.isEmpty()) {
+            note("列表为空。");
+            return;
+        }
+        sectionLabel("共 " + dlItems.size() + " 项，点按下载");
+        LinearLayout g = group();
+        for (int i = 0; i < dlItems.size(); i++) {
+            final DlItem it = dlItems.get(i);
+            row(g, IconView.DOWN, it.display == null || it.display.length() == 0 ? it.name : it.display,
+                    it.size > 0 ? FontStore.sizeLabel(it.size) : null, new View.OnClickListener() {
+                        public void onClick(View v) {
+                            if (dlAction != null) dlAction.onPick(it);
+                        }
+                    });
+        }
+        list.addView(g);
+    }
+
+    private void pageDictGroup() {
+        if (cats == null || cats.isEmpty()) {
+            note("没有分类。");
+            return;
+        }
+        sectionLabel("选分类");
+        LinearLayout g = group();
+        final String[] names = cats.keySet().toArray(new String[0]);
+        for (int i = 0; i < names.length; i++) {
+            final String gn = names[i];
+            row(g, IconView.BOOK, gn, cats.get(gn).size() + " 个包", new View.OnClickListener() {
+                public void onClick(View v) {
+                    showDownloadChooser(gn, cats.get(gn), new DownloadAction() {
+                        public void onPick(final DlItem it) {
+                            pickDict(it);
+                        }
+                    });
+                }
+            });
+        }
+        list.addView(g);
     }
 
     private LinearLayout group() {
@@ -270,8 +817,7 @@ public class SettingsActivity extends Activity {
         return box;
     }
 
-    /** 一行：图标 + 标题/副标题 + 右侧箭头，行间细分割线（左缩进对齐文字）。 */
-    private void row(LinearLayout parent, int icon, String title, String sub, View.OnClickListener l) {
+    private void divider(LinearLayout parent) {
         if (parent.getChildCount() > 0) {
             View div = new View(this);
             div.setBackgroundColor(0x10FFFFFF);
@@ -280,13 +826,21 @@ public class SettingsActivity extends Activity {
             dlp.leftMargin = dp(38);
             parent.addView(div, dlp);
         }
+    }
+
+    /** 一行：图标 + 标题/副标题 + 右侧（箭头或状态字）。 */
+    private void addRow(LinearLayout parent, int icon, String title, String sub,
+                        View right, boolean clickable, View.OnClickListener l) {
+        divider(parent);
         LinearLayout line = new LinearLayout(this);
         line.setOrientation(LinearLayout.HORIZONTAL);
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPadding(dp(8), dp(7), dp(6), dp(7));
-        line.setClickable(true);
-        line.setBackground(ripple());
-        line.setOnClickListener(l);
+        if (clickable) {
+            line.setClickable(true);
+            line.setBackground(ripple());
+            line.setOnClickListener(l);
+        }
 
         FrameLayout badge = new FrameLayout(this);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(22), dp(22));
@@ -299,7 +853,7 @@ public class SettingsActivity extends Activity {
         texts.setOrientation(LinearLayout.VERTICAL);
         TextView t = new TextView(this);
         t.setText(title);
-        t.setTextColor(0xFFE9EEF6);
+        t.setTextColor(clickable ? 0xFFE9EEF6 : 0xFFC9D3E0);
         t.setTextSize(11.5f);
         texts.addView(t);
         if (sub != null && sub.length() > 0) {
@@ -308,19 +862,121 @@ public class SettingsActivity extends Activity {
             s.setTextColor(0xFF79818F);
             s.setTextSize(8);
             s.setPadding(0, dp(1), 0, 0);
-            s.setMaxLines(2);
+            s.setMaxLines(3);
             texts.addView(s);
         }
         line.addView(texts, new LinearLayout.LayoutParams(0,
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
 
-        IconView arrow = new IconView(this, IconView.CHEVRON);
-        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(14), dp(14));
-        alp.leftMargin = dp(2);
-        line.addView(arrow, alp);
+        if (right != null) line.addView(right);
 
         parent.addView(line, new LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+    }
+
+    private View chevron() {
+        IconView arrow = new IconView(this, IconView.CHEVRON);
+        LinearLayout.LayoutParams alp = new LinearLayout.LayoutParams(dp(14), dp(14));
+        alp.leftMargin = dp(2);
+        arrow.setLayoutParams(alp);
+        return arrow;
+    }
+
+    private View mark(boolean on) {
+        if (on) {
+            IconView ck = new IconView(this, IconView.CHECK);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(dp(16), dp(16));
+            ck.setLayoutParams(lp);
+            return ck;
+        }
+        return chevron();
+    }
+
+    private View state(String text, boolean on) {
+        TextView t = new TextView(this);
+        t.setText(text);
+        t.setTextSize(9);
+        t.setTextColor(on ? 0xFF8FBBFF : 0xFF6E7686);
+        t.setPadding(dp(4), 0, dp(2), 0);
+        return t;
+    }
+
+    /** 可点进去的普通行。 */
+    private void row(LinearLayout parent, int icon, String title, String sub, View.OnClickListener l) {
+        addRow(parent, icon, title, sub, chevron(), true, l);
+    }
+
+    /** 单选行：当前项打勾。 */
+    private void rowMarked(LinearLayout parent, int icon, String title, String sub, boolean on,
+                           View.OnClickListener l) {
+        addRow(parent, icon, title, sub, mark(on), true, l);
+    }
+
+    /** 开关行：右侧显示开/关。 */
+    private void rowToggle(LinearLayout parent, int icon, String title, String sub, boolean on,
+                           View.OnClickListener l) {
+        addRow(parent, icon, title, sub, state(on ? "开" : "关", on), true, l);
+    }
+
+    /** 只读行，不响应点击。 */
+    private void rowStatic(LinearLayout parent, int icon, String title, String sub) {
+        addRow(parent, icon, title, sub, null, false, null);
+    }
+
+    /** 数值行：标题 + 当前值 + 滑块 + 两侧微调键，页内直接调，不弹窗。 */
+    private void sliderRow(LinearLayout parent, int icon, final String title, final int min, final int max,
+                           int cur, final String suffix, final NumSink sink) {
+        divider(parent);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(dp(8), dp(6), dp(8), dp(4));
+
+        LinearLayout top = new LinearLayout(this);
+        top.setOrientation(LinearLayout.HORIZONTAL);
+        top.setGravity(Gravity.CENTER_VERTICAL);
+        FrameLayout badge = new FrameLayout(this);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(dp(22), dp(22));
+        plp.rightMargin = dp(8);
+        badge.addView(new IconView(this, icon), new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        top.addView(badge, plp);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextColor(0xFFE9EEF6);
+        t.setTextSize(11.5f);
+        top.addView(t, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        final int[] val = {Math.max(min, Math.min(max, cur))};
+        final TextView value = new TextView(this);
+        value.setText(val[0] + suffix);
+        value.setTextColor(0xFF8FBBFF);
+        value.setTextSize(11f);
+        top.addView(value);
+        box.addView(top);
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(30), dp(2), 0, 0);
+        final SeekBar sb = new SeekBar(this);
+        sb.setMax(max - min);
+        sb.setProgress(val[0] - min);
+        bar.addView(stepButton("－", sb, -1));
+        bar.addView(sb, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
+        bar.addView(stepButton("＋", sb, 1));
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean fromUser) {
+                val[0] = min + p;
+                value.setText(val[0] + suffix);
+                sink.set(val[0]);
+            }
+
+            public void onStartTrackingTouch(SeekBar s) {}
+
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        box.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(box);
     }
 
     private GradientDrawable ripple() {
@@ -411,7 +1067,7 @@ public class SettingsActivity extends Activity {
 
     static final class IconView extends View {
         static final int LANG = 0, THEME = 1, TUNE = 2, CHECK = 3, FONT = 4, BOOK = 5,
-                CLIP = 6, EMOJI = 7, ADV = 8, INFO = 9, BACK = 10, CHEVRON = 11;
+                CLIP = 6, EMOJI = 7, ADV = 8, INFO = 9, BACK = 10, CHEVRON = 11, DOWN = 12;
 
         private final int kind;
         private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -527,6 +1183,13 @@ public class SettingsActivity extends Activity {
                     cv.drawLine(cx - s * 0.18f, cy, cx + s * 0.22f, cy, p);
                     cv.drawLine(cx - s * 0.18f, cy, cx + s * 0.02f, cy - s * 0.2f, p);
                     cv.drawLine(cx - s * 0.18f, cy, cx + s * 0.02f, cy + s * 0.2f, p);
+                    break;
+                }
+                case DOWN: {
+                    cv.drawLine(cx, cy - s * 0.3f, cx, cy + s * 0.14f, p);
+                    cv.drawLine(cx - s * 0.17f, cy - s * 0.02f, cx, cy + s * 0.16f, p);
+                    cv.drawLine(cx + s * 0.17f, cy - s * 0.02f, cx, cy + s * 0.16f, p);
+                    cv.drawLine(cx - s * 0.26f, cy + s * 0.3f, cx + s * 0.26f, cy + s * 0.3f, p);
                     break;
                 }
                 case CHEVRON:
@@ -663,41 +1326,73 @@ public class SettingsActivity extends Activity {
         });
     }
 
-    private void langDialog() {
-        final ArrayList<LangPack> packs = LangPack.installed(this);
-        String[] names = new String[packs.size() + 1];
-        for (int i = 0; i < packs.size(); i++) names[i] = packs.get(i).name;
-        names[packs.size()] = "下载更多语言/输入方式…";
-        int sel = 0;
-        for (int i = 0; i < packs.size(); i++) if (packs.get(i).id.equals(Prefs.lang(this))) sel = i;
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("输入语言与输入方式")
-                .setSingleChoiceItems(names, sel, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        d.dismiss();
-                        if (which < packs.size()) {
-                            Prefs.setLang(SettingsActivity.this, packs.get(which).id);
-                            refreshRows();
+    private void downloadLangs() {
+        downloadList("langs/", "下载语言包", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                showDownloadChooser("选择语言包", items, new DownloadAction() {
+                    public void onPick(final DlItem it) {
+                        final File dst = new File(LangPack.dir(SettingsActivity.this), it.file);
+                        downloadWithProgress(it, dst, new Runnable() {
+                            public void run() {
+                                Prefs.setLang(SettingsActivity.this, it.file.replace(".json", ""));
+                                Toast.makeText(SettingsActivity.this, "语言包已安装", Toast.LENGTH_SHORT).show();
+                                backPage();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    private void downloadThemes() {
+        downloadList("themes/", "下载主题", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                showDownloadChooser("选择主题", items, new DownloadAction() {
+                    public void onPick(final DlItem it) {
+                        File dst = new File(new File(getFilesDir(), "themes"), it.name + ".json");
+                        downloadWithProgress(it, dst, new Runnable() {
+                            public void run() {
+                                Prefs.setTheme(SettingsActivity.this, it.name);
+                                Toast.makeText(SettingsActivity.this, "主题已应用", Toast.LENGTH_SHORT).show();
+                                backPage();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
+
+    /** 下载一款字体并直接应用。 */
+    private void downloadFontItem(final FontStore.Item it) {
+        final ProgressDialog pd = progress("下载 " + it.name);
+        new Thread(new Runnable() {
+            public void run() {
+                boolean ok = false;
+                String err = "";
+                try {
+                    File dst = FontStore.fileOf(SettingsActivity.this, it.file);
+                    ok = downloadFont(it, dst, pd);
+                    if (ok) Prefs.setFont(SettingsActivity.this, it.file);
+                } catch (Exception e) {
+                    err = e.getMessage() == null ? e.toString() : e.getMessage();
+                }
+                final boolean fok = ok;
+                final String fe = err;
+                ui.post(new Runnable() {
+                    public void run() {
+                        pd.dismiss();
+                        if (fok) {
+                            Toast.makeText(SettingsActivity.this, "字体已应用", Toast.LENGTH_SHORT).show();
+                            backPage();
                         } else {
-                            downloadList("langs/", "下载语言包", new IndexCb() {
-                                public void onList(ArrayList<DlItem> items) {
-                                    showDownloadChooser("选择语言包", items, new DownloadAction() {
-                                        public void onPick(final DlItem it) {
-                                            final File dst = new File(LangPack.dir(SettingsActivity.this), it.file);
-                                            downloadWithProgress(it, dst, new Runnable() {
-                                                public void run() {
-                                                    Prefs.setLang(SettingsActivity.this, it.file.replace(".json", ""));
-                                                    Toast.makeText(SettingsActivity.this, "语言包已安装", Toast.LENGTH_SHORT).show();
-                                                    refreshRows();
-                                                }
-                                            });
-                                        }
-                                    });
-                                }
-                            });
+                            Toast.makeText(SettingsActivity.this, "下载失败 " + fe, Toast.LENGTH_LONG).show();
                         }
                     }
-                }).show();
+                });
+            }
+        }).start();
     }
 
     private void themeDialog() {
@@ -978,25 +1673,9 @@ public class SettingsActivity extends Activity {
                     bucket.add(d);
                 }
                 if (gs.size() > 1) {
-                    final String[] gnames = gs.keySet().toArray(new String[0]);
-                    String[] labels = new String[gnames.length];
-                    for (int i = 0; i < gnames.length; i++) {
-                        labels[i] = gnames[i] + "（" + gs.get(gnames[i]).size() + "）";
-                    }
-                    final java.util.LinkedHashMap<String, ArrayList<DlItem>> fgs = gs;
-                    new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
-                            .setTitle("词库分类")
-                            .setItems(labels, new DialogInterface.OnClickListener() {
-                                public void onClick(DialogInterface d0, int which) {
-                                    String g = gnames[which];
-                                    showDownloadChooser(g, fgs.get(g), new DownloadAction() {
-                                        public void onPick(final DlItem it) {
-                                            pickDict(it);
-                                        }
-                                    });
-                                }
-                            })
-                            .setNegativeButton("取消", null).show();
+                    cats = gs;
+                    catTitle = "词库分类";
+                    openPage(P_DICTGROUP);
                     return;
                 }
                 showDownloadChooser("选择词库", items, new DownloadAction() {
@@ -1119,6 +1798,55 @@ public class SettingsActivity extends Activity {
                 });
             }
         }).start();
+    }
+
+    /** 逐条测源，结果写进 diagText，页面自己重绘。 */
+    private void startDiag() {
+        new Thread(new Runnable() {
+            public void run() {
+                final StringBuilder sb = new StringBuilder();
+                String[] names = {"豆包 CDN", "jsDelivr", "GitHub raw", "GitHub API"};
+                for (int i = 0; i < App.SOURCES.length; i++) {
+                    long t0 = System.currentTimeMillis();
+                    String r;
+                    try {
+                        String body = Net.getText(App.SOURCES[i], 9000);
+                        r = "正常 " + body.length() + " 字节";
+                    } catch (Exception e) {
+                        String m = e.getMessage() == null ? e.toString() : e.getMessage();
+                        if (m.length() > 40) m = m.substring(0, 40) + "…";
+                        r = "失败 " + m;
+                    }
+                    sb.append(names[i]).append("  ").append(System.currentTimeMillis() - t0)
+                            .append("ms  ").append(r).append('\n');
+                }
+                ui.post(new Runnable() {
+                    public void run() {
+                        diagText = sb.toString().trim();
+                        diagRunning = false;
+                        if (P_DIAG.equals(page)) rebuildRows();
+                    }
+                });
+            }
+        }).start();
+    }
+
+    private void startUpdateCheck() {
+        UpdateChecker.check(new UpdateChecker.Callback() {
+            public void onResult(final UpdateChecker.Info info, final String error) {
+                ui.post(new Runnable() {
+                    public void run() {
+                        updLoading = false;
+                        if (error != null || info == null) {
+                            updErr = error == null ? "网络异常" : error;
+                        } else {
+                            updInfo = info;
+                        }
+                        if (P_UPDATE.equals(page)) rebuildRows();
+                    }
+                });
+            }
+        });
     }
 
     // ---------------- 更新 ----------------
@@ -1323,16 +2051,11 @@ public class SettingsActivity extends Activity {
         return new File(new File(getFilesDir(), path), d.file);
     }
 
-    private void showDownloadChooser(String title, final ArrayList<DlItem> items, final DownloadAction action) {
-        String[] names = new String[items.size()];
-        for (int i = 0; i < items.size(); i++) names[i] = items.get(i).display;
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle(title)
-                .setItems(names, new DialogInterface.OnClickListener() {
-                    public void onClick(DialogInterface d, int which) {
-                        action.onPick(items.get(which));
-                    }
-                }).show();
+    private void showDownloadChooser(String title, ArrayList<DlItem> items, DownloadAction action) {
+        dlTitle = title;
+        dlItems = items;
+        dlAction = action;
+        openPage(P_DL);
     }
 
     private void downloadWithProgress(final DlItem it, final File dst, final Runnable done) {
