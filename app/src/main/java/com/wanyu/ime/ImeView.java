@@ -5,6 +5,7 @@ import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
+import android.graphics.Path;
 import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
@@ -489,6 +490,16 @@ public class ImeView extends View {
         c.drawText(s, x, y, p);
     }
 
+    /** 表情/符号用系统字体绘制，保证有 emoji 与数学符号的字体回退。 */
+    private void textSys(Canvas c, String s, float x, float y, float size, int color) {
+        p.setTypeface(Typeface.DEFAULT);
+        p.setTextSize(size);
+        p.setTextAlign(Paint.Align.CENTER);
+        p.setColor(color);
+        p.setStyle(Paint.Style.FILL);
+        c.drawText(s, x, y, p);
+    }
+
     private float textY(RectF r, float size) {
         p.setTextSize(size);
         Paint.FontMetrics fm = p.getFontMetrics();
@@ -522,19 +533,170 @@ public class ImeView extends View {
                 c.drawCircle(cx, cy, Math.min(bw * 0.36f, h * 0.42f), p);
             }
             if (i == 0) {
-                text(c, "▾", cx, cy + dp(4), dp(13), fg, false);
+                chevron(c, cx, cy, h * 0.26f, fg, 1);
             } else if (i == 2) {
                 text(c, "#+", cx, cy + dp(3.5f), dp(11), fg, true);
             } else if (i == 3) {
-                text(c, "☺", cx, cy + dp(4), dp(14), fg, false);
+                smiley(c, cx, cy, h * 0.24f, fg);
             } else if (i == 4) {
                 clipIcon(c, cx, cy, h * 0.46f, fg);
             } else {
-                text(c, "⚙", cx, cy + dp(4), dp(13), fg, false);
+                gear(c, cx, cy, h * 0.24f, fg);
             }
         }
         p.setColor(th.stroke);
         c.drawRect(0, h - dp(0.6f), W, h, p);
+    }
+
+    /** 图标统一入口：这些符号在手表精简字体里常缺字，改用矢量路径绘制。 */
+    private void glyph(Canvas c, String s, float cx, float cy, float size, int color) {
+        if (s == null || s.length() == 0) return;
+        if (s.length() == 1) {
+            char ch = s.charAt(0);
+            if (ch == '\u25be') {
+                chevron(c, cx, cy, size * 0.52f, color, 1);
+                return;
+            }
+            if (ch == '\u2039') {
+                chevron(c, cx, cy, size * 0.44f, color, 2);
+                return;
+            }
+            if (ch == '\u203a') {
+                chevron(c, cx, cy, size * 0.44f, color, 3);
+                return;
+            }
+            if (ch == '\u263a') {
+                smiley(c, cx, cy, size * 0.46f, color);
+                return;
+            }
+            if (ch == '\u2699') {
+                gear(c, cx, cy, size * 0.46f, color);
+                return;
+            }
+            if (ch == '\u232b') {
+                backIcon(c, cx, cy, size * 0.52f, color);
+                return;
+            }
+            if (ch == '\u21b5') {
+                enterIcon(c, cx, cy, size * 0.52f, color);
+                return;
+            }
+            if (ch == '\u2605') {
+                pinIcon(c, cx, cy, size * 0.42f, color);
+                return;
+            }
+        }
+        text(c, s, cx, cy, size, color, false);
+    }
+
+    /** 方向箭头：1 下、2 左、3 右。 */
+    private void chevron(Canvas c, float cx, float cy, float s, int color, int dir) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(dp(1.4f), s * 0.18f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(color);
+        Path path = new Path();
+        if (dir == 1) {
+            path.moveTo(cx - s * 0.62f, cy - s * 0.26f);
+            path.lineTo(cx, cy + s * 0.34f);
+            path.lineTo(cx + s * 0.62f, cy - s * 0.26f);
+        } else if (dir == 2) {
+            path.moveTo(cx + s * 0.26f, cy - s * 0.62f);
+            path.lineTo(cx - s * 0.34f, cy);
+            path.lineTo(cx + s * 0.26f, cy + s * 0.62f);
+        } else {
+            path.moveTo(cx - s * 0.26f, cy - s * 0.62f);
+            path.lineTo(cx + s * 0.34f, cy);
+            path.lineTo(cx - s * 0.26f, cy + s * 0.62f);
+        }
+        c.drawPath(path, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 表情键：圆脸 + 两眼 + 微笑弧。 */
+    private void smiley(Canvas c, float cx, float cy, float s, int color) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(dp(1.2f), s * 0.13f));
+        p.setColor(color);
+        c.drawCircle(cx, cy, s, p);
+        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx - s * 0.34f, cy - s * 0.24f, s * 0.13f, p);
+        c.drawCircle(cx + s * 0.34f, cy - s * 0.24f, s * 0.13f, p);
+        Path mouth = new Path();
+        mouth.moveTo(cx - s * 0.42f, cy + s * 0.16f);
+        mouth.quadTo(cx, cy + s * 0.72f, cx + s * 0.42f, cy + s * 0.16f);
+        p.setStyle(Paint.Style.STROKE);
+        c.drawPath(mouth, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 设置键：圆环 + 八个齿。 */
+    private void gear(Canvas c, float cx, float cy, float s, int color) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(dp(1.6f), s * 0.36f));
+        p.setColor(color);
+        c.drawCircle(cx, cy, s * 0.50f, p);
+        p.setStyle(Paint.Style.FILL);
+        float tw = s * 0.34f;
+        for (int i = 0; i < 8; i++) {
+            c.save();
+            c.rotate(i * 45f, cx, cy);
+            c.drawRoundRect(new RectF(cx - tw / 2, cy - s * 0.90f, cx + tw / 2,
+                    cy - s * 0.50f), tw * 0.34f, tw * 0.34f, p);
+            c.restore();
+        }
+    }
+
+    /** 退格键：尖角方框 + 叉（Gboard 同款）。 */
+    private void backIcon(Canvas c, float cx, float cy, float s, int color) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(dp(1.2f), s * 0.13f));
+        p.setColor(color);
+        Path path = new Path();
+        path.moveTo(cx - s * 1.0f, cy);
+        path.lineTo(cx - s * 0.42f, cy - s * 0.60f);
+        path.lineTo(cx + s * 1.0f, cy - s * 0.60f);
+        path.lineTo(cx + s * 1.0f, cy + s * 0.60f);
+        path.lineTo(cx - s * 0.42f, cy + s * 0.60f);
+        path.close();
+        c.drawPath(path, p);
+        Path cross = new Path();
+        cross.moveTo(cx - s * 0.12f, cy - s * 0.24f);
+        cross.lineTo(cx + s * 0.58f, cy + s * 0.24f);
+        cross.moveTo(cx + s * 0.58f, cy - s * 0.24f);
+        cross.lineTo(cx - s * 0.12f, cy + s * 0.24f);
+        c.drawPath(cross, p);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 回车键：折返箭头。 */
+    private void enterIcon(Canvas c, float cx, float cy, float s, int color) {
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(Math.max(dp(1.3f), s * 0.18f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setColor(color);
+        Path path = new Path();
+        path.moveTo(cx + s * 0.86f, cy - s * 0.52f);
+        path.lineTo(cx + s * 0.86f, cy + s * 0.26f);
+        path.lineTo(cx - s * 0.62f, cy + s * 0.26f);
+        path.moveTo(cx - s * 0.16f, cy - s * 0.14f);
+        path.lineTo(cx - s * 0.62f, cy + s * 0.26f);
+        path.lineTo(cx - s * 0.16f, cy + s * 0.66f);
+        c.drawPath(path, p);
+        p.setStrokeCap(Paint.Cap.BUTT);
+        p.setStyle(Paint.Style.FILL);
+    }
+
+    /** 已固定标记：小圆点 + 短杆。 */
+    private void pinIcon(Canvas c, float cx, float cy, float s, int color) {
+        p.setColor(color);
+        p.setStyle(Paint.Style.FILL);
+        c.drawCircle(cx, cy - s * 0.30f, s * 0.62f, p);
+        p.setStrokeWidth(Math.max(dp(1.2f), s * 0.34f));
+        p.setStyle(Paint.Style.STROKE);
+        c.drawLine(cx, cy + s * 0.32f, cx, cy + s * 1.05f, p);
+        p.setStyle(Paint.Style.FILL);
     }
 
     /** 剪贴板线框图标（Gboard 工具栏同款）。 */
@@ -593,7 +755,7 @@ public class ImeView extends View {
             x += tw + dp(2);
         }
         if (cands.size() > 0) {
-            text(c, "›", W - dp(10), y0 + candH * 0.68f, dp(16), th.sub, true);
+            chevron(c, W - dp(10), y0 + candH * 0.52f, dp(4.2f), th.sub, 3);
         } else if ("zh".equals(pack.id) && !dict.ready && buf.length() > 0) {
             text(c, "词库加载中", W - dp(36), y0 + candH * 0.66f, dp(10), th.sub, false);
         }
@@ -641,7 +803,7 @@ public class ImeView extends View {
         c.drawRoundRect(r, rad, rad, p);
 
         if (enter) {
-            text(c, "↵", r.centerX(), textY(r, dp(16)), dp(16), 0xFFFFFFFF, true);
+            enterIcon(c, r.centerX(), r.centerY(), Math.min(r.height() * 0.30f, dp(9)), 0xFFFFFFFF);
             return;
         }
         if (space) {
@@ -650,11 +812,16 @@ public class ImeView extends View {
             text(c, lang, r.centerX(), textY(r, dp(10)), dp(10), th.sub, false);
             return;
         }
+        if ("back".equals(k.act)) {
+            backIcon(c, r.centerX(), r.centerY(), Math.min(r.height() * 0.26f, dp(8)),
+                    k.special ? th.sub : th.text);
+            return;
+        }
         float size = dp(14);
         if (k.label.length() >= 3) size = dp(9);
         else if (k.label.length() == 2) size = dp(11);
-        text(c, k.label, r.centerX(), textY(r, size), size,
-                k.special ? th.sub : th.text, false);
+        glyph(c, k.label, r.centerX(), textY(r, size), size,
+                k.special ? th.sub : th.text);
     }
 
     private void drawSym(Canvas c) {
@@ -675,7 +842,7 @@ public class ImeView extends View {
             if (!"symitem".equals(z.act)) continue;
             p.setColor(th.key);
             c.drawRoundRect(z.r, dp(6), dp(6), p);
-            text(c, z.arg, z.r.centerX(), textY(z.r, dp(14)), dp(14), th.text, false);
+            textSys(c, z.arg, z.r.centerX(), textY(z.r, dp(14)), dp(14), th.text);
         }
         String[] fl = new String[]{"‹", "›", "⌫", "空格", "↵", "ABC"};
         float fw = W / 6f;
@@ -684,7 +851,7 @@ public class ImeView extends View {
             p.setColor(mix(th.key, 0xFF000000, 0.10f));
             c.drawRoundRect(r, dp(7), dp(7), p);
             float sz = i == 3 ? dp(9) : dp(13);
-            text(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub, false);
+            glyph(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub);
         }
     }
 
@@ -706,7 +873,7 @@ public class ImeView extends View {
             if (!"emojiitem".equals(z.act)) continue;
             p.setColor(th.key);
             c.drawRoundRect(z.r, dp(6), dp(6), p);
-            text(c, z.arg, z.r.centerX(), textY(z.r, dp(15)), dp(15), th.text, false);
+            textSys(c, z.arg, z.r.centerX(), textY(z.r, dp(15)), dp(15), th.text);
         }
         float fw = W / 7f;
         String[] fl = new String[]{"‹", "搜", "⌫", "空格", "↵", "›", "ABC"};
@@ -715,7 +882,7 @@ public class ImeView extends View {
             p.setColor(mix(th.key, 0xFF000000, 0.10f));
             c.drawRoundRect(r, dp(7), dp(7), p);
             float sz = i == 3 ? dp(9) : dp(12);
-            text(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub, false);
+            glyph(c, fl[i], r.centerX(), textY(r, sz), sz, th.sub);
         }
     }
 
@@ -745,7 +912,7 @@ public class ImeView extends View {
                     c.drawRoundRect(new RectF(cb.left + dp(3), cb.top + dp(3), cb.right - dp(3), cb.bottom - dp(3)), dp(1), dp(1), p);
                 }
                 if (it.pinned) {
-                    text(c, "★", dp(28), r.centerY() + dp(4), dp(10), th.accent, false);
+                    pinIcon(c, dp(29), r.centerY(), dp(4.6f), th.accent);
                 }
                 p.setTypeface(tf);
                 p.setTextSize(dp(11));
@@ -765,7 +932,7 @@ public class ImeView extends View {
             RectF r = new RectF(i * fw, fy, (i + 1) * fw, H);
             p.setColor(th.key);
             c.drawRoundRect(r, dp(3), dp(3), p);
-            text(c, fl[i], r.centerX(), textY(r, dp(9)), dp(9), th.sub, false);
+            glyph(c, fl[i], r.centerX(), textY(r, dp(9)), dp(9), th.sub);
         }
     }
 
@@ -784,7 +951,7 @@ public class ImeView extends View {
             RectF r = new RectF(i * fw, fy, (i + 1) * fw, H);
             p.setColor(th.key);
             c.drawRoundRect(r, dp(3), dp(3), p);
-            text(c, fl[i], r.centerX(), textY(r, dp(12)), dp(12), th.sub, false);
+            glyph(c, fl[i], r.centerX(), textY(r, dp(12)), dp(12), th.sub);
         }
     }
 
