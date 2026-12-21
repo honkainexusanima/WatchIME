@@ -355,6 +355,18 @@ public final class Dict {
         }
     }
 
+    /** 把 i 按词频降序插进定长下标数组，满了就丢掉词频更低的。 */
+    private int topInsert(int[] arr, int n, int i) {
+        if (n >= arr.length && freq[i] <= freq[arr[n - 1]]) return n;
+        int pos = n;
+        while (pos > 0 && freq[arr[pos - 1]] < freq[i]) pos--;
+        if (pos >= arr.length) return n;
+        int last = Math.min(n, arr.length - 1);
+        for (int k = last; k > pos; k--) arr[k] = arr[k - 1];
+        arr[pos] = i;
+        return Math.min(n + 1, arr.length);
+    }
+
     private int lowerBound(String key) {
         int lo = 0, hi = py.length;
         while (lo < hi) {
@@ -382,38 +394,31 @@ public final class Dict {
 
         boolean hasExact = false;
 
-        // 同音整词优先，其次前缀词，最后生僻字
+        // 同音整词优先，其次前缀词，最后生僻字；整段前缀都扫完再按词频排，不再只扫前若干条
         int lo = lowerBound(input);
-        ArrayList<Integer> exact = new ArrayList<Integer>(64);
-        ArrayList<Integer> pref = new ArrayList<Integer>(256);
-        ArrayList<Integer> rareIdx = new ArrayList<Integer>(32);
-        int cap = 0;
-        for (int i = lo; i < py.length && cap < 1500; i++) {
-            if (!py[i].startsWith(input)) break;
-            cap++;
+        int hi = lo;
+        while (hi < py.length && py[hi].startsWith(input)) hi++;
+        int[] exact = new int[96];
+        int[] pref = new int[160];
+        int[] rareIdx = new int[24];
+        int ne = 0, np = 0, nr = 0;
+        for (int i = lo; i < hi; i++) {
             if (rare[i]) {
-                if (rareOn) rareIdx.add(i);
+                if (rareOn) nr = topInsert(rareIdx, nr, i);
                 continue;
             }
             if (freq[i] <= 0) continue;
-            if (py[i].equals(input)) exact.add(i);
-            else pref.add(i);
+            if (py[i].equals(input)) ne = topInsert(exact, ne, i);
+            else np = topInsert(pref, np, i);
         }
-        java.util.Comparator<Integer> byFreq = new java.util.Comparator<Integer>() {
-            public int compare(Integer a, Integer b) {
-                return freq[b] - freq[a];
-            }
-        };
-        java.util.Collections.sort(exact, byFreq);
-        java.util.Collections.sort(pref, byFreq);
         int commonCap = rareOn ? 68 : 80;
-        hasExact = exact.size() > 0;
-        for (int i = 0; i < exact.size() && out.size() < commonCap; i++) {
-            String w = word[exact.get(i)];
+        hasExact = ne > 0;
+        for (int i = 0; i < ne && out.size() < commonCap; i++) {
+            String w = word[exact[i]];
             if (!out.contains(w)) out.add(w);
         }
-        for (int i = 0; i < pref.size() && out.size() < commonCap; i++) {
-            String w = word[pref.get(i)];
+        for (int i = 0; i < np && out.size() < commonCap; i++) {
+            String w = word[pref[i]];
             if (!out.contains(w)) out.add(w);
         }
         // 简拼：nh → 你好；无候选时逐字首字母组合 nhm → 你好吗
@@ -429,8 +434,8 @@ public final class Dict {
                 if (comp != null && !out.contains(comp)) out.add(comp);
             }
         }
-        for (int i = 0; i < rareIdx.size() && i < 12 && out.size() < 80; i++) {
-            String w = word[rareIdx.get(i)];
+        for (int i = 0; i < nr && i < 12 && out.size() < 80; i++) {
+            String w = word[rareIdx[i]];
             if (!out.contains(w)) out.add(w);
         }
 
