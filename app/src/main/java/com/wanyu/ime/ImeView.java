@@ -428,7 +428,7 @@ public class ImeView extends View {
 
     private void buildCandLayout() {
         float funcH = dp(24);
-        int cols = 4, rows = 4, per = cols * rows;
+        int cols = 2, rows = 5, per = cols * rows;
         int pages = Math.max(1, (cands.size() + per - 1) / per);
         if (candPage >= pages) candPage = pages - 1;
         float cw = W / (float) cols;
@@ -940,9 +940,26 @@ public class ImeView extends View {
         for (int i = 0; i < zones.size(); i++) {
             Zone z = zones.get(i);
             if (!"canditem".equals(z.act)) continue;
+            int idx;
+            try {
+                idx = Integer.parseInt(z.arg);
+            } catch (Exception e) {
+                continue;
+            }
+            if (idx < 0 || idx >= cands.size()) continue;
             p.setColor(th.key);
             c.drawRoundRect(z.r, dp(4), dp(4), p);
-            text(c, z.arg, z.r.centerX(), textY(z.r, dp(18)), dp(18), th.text, false);
+            // 候选词可能很长，按可用宽度缩字号，避免压到边或截断
+            float size = dp(15);
+            String w0 = cands.get(idx);
+            p.setTypeface(tf);
+            p.setTextSize(size);
+            float maxW = z.r.width() - dp(10);
+            while (size > dp(8) && p.measureText(w0) > maxW) {
+                size -= dp(1);
+                p.setTextSize(size);
+            }
+            text(c, w0, z.r.centerX(), textY(z.r, size), size, th.text, false);
         }
         float fy = H - dp(24);
         float fw = W / 4f;
