@@ -566,7 +566,25 @@ public class SettingsActivity extends Activity {
                     }
                 });
         list.addView(g);
-        note("拖动滑块每 1% 一档，两侧的 － ＋ 按住可连续微调。");
+
+        LinearLayout g3 = group();
+        rowToggle(g3, IconView.TUNE, "悬浮键盘", Prefs.floatOn(this) ? "键盘板可上下拖动" : "已关闭",
+                Prefs.floatOn(this), new View.OnClickListener() {
+                    public void onClick(View v) {
+                        Prefs.setFloatOn(SettingsActivity.this, !Prefs.floatOn(SettingsActivity.this));
+                        refreshRows();
+                    }
+                });
+        if (Prefs.floatOn(this)) {
+            sliderRow(g3, IconView.TUNE, "悬浮位置", 0, 100, Math.round(Prefs.floatY(this) * 100), "%",
+                    new NumSink() {
+                        public void set(int v) {
+                            Prefs.setFloatY(SettingsActivity.this, v / 100f);
+                        }
+                    });
+        }
+        list.addView(g3);
+        note("悬浮开启后，键盘板离开屏幕底边，按住顶栏左边的三横手柄上下拖；点板外空白收起键盘。");
 
         sectionLabel("反馈");
         LinearLayout g2 = group();

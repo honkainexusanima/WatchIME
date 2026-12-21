@@ -67,6 +67,11 @@ public class ImeView extends View {
     private int W, H;
     private float topH, candH, rowH;
     private float bodyTop, bodyH;
+    /** 悬浮键盘：板宽高都比窗口小，板在窗口内上下滑动。 */
+    private boolean flt = false;
+    private float boardX, boardY, boardTravel;
+    private boolean dragBoard = false;
+    private float dragBoardY0, dragShift0;
 
     private final ArrayList<Key> keys = new ArrayList<Key>();
     private final ArrayList<Zone> zones = new ArrayList<Zone>();
@@ -211,26 +216,48 @@ public class ImeView extends View {
         topH = dp(23);
         candH = dp(29);
         rowH = dp(30) * scale * rf;
-        float want = topH + candH + rowH * 4 + dp(2);
+        float extra = Prefs.floatOn(ctx) ? dp(32) : 0;
+        float want = topH + candH + rowH * 4 + dp(2) + extra;
         float max = avail < 400 * dens ? avail * 0.68f : avail;
         if (want > max) {
-            rowH = (max - topH - candH - dp(2)) / 4f;
+            rowH = (max - topH - candH - dp(2) - extra) / 4f;
             if (rowH < dp(20)) rowH = dp(20);
         }
-        setMeasuredDimension(w, (int) (topH + candH + rowH * 4 + dp(2)));
+        setMeasuredDimension(w, (int) (topH + candH + rowH * 4 + dp(2) + extra));
     }
 
     @Override
     protected void onSizeChanged(int w, int h, int ow, int oh) {
-        W = w;
-        H = h;
+        flt = Prefs.floatOn(ctx);
+        boardTravel = flt ? dp(32) : 0;
+        boardX = flt ? dp(3) : 0;
+        setBoardY(flt ? Prefs.floatY(ctx) : 0);
+        W = w - (flt ? (int) dp(6) : 0);
+        H = h - (int) boardTravel;
         bodyTop = topH + candH;
         bodyH = H - bodyTop;
         bgShader = null;
         layoutPanel();
     }
 
+    private void setBoardY(float shift) {
+        if (shift < 0f) shift = 0f;
+        if (shift > 1f) shift = 1f;
+        boardY = boardTravel * (1f - shift);
+    }
+
+    private float boardShift() {
+        if (boardTravel <= 0f) return 0f;
+        float v = 1f - boardY / boardTravel;
+        return v < 0f ? 0f : (v > 1f ? 1f : v);
+    }
+
+    private float handleW() {
+        return flt ? dp(15) : 0;
+    }
+
     public void onStartEditor() {
+        if (Prefs.floatOn(ctx) != flt) requestLayout();
         reload();
         reloadClip();
         screen = S_KEYS;
@@ -289,14 +316,16 @@ public class ImeView extends View {
         candRects.clear();
         if (W == 0 || H == 0) return;
 
-        // 顶栏 6 个按钮
-        float bw = W / 6f;
-        addZone("top", "hide", 0, 0, bw, topH);
-        addZone("top", "lang", bw, 0, bw, topH);
-        addZone("top", "sym", bw * 2, 0, bw, topH);
-        addZone("top", "emoji", bw * 3, 0, bw, topH);
-        addZone("top", "clip", bw * 4, 0, bw, topH);
-        addZone("top", "settings", bw * 5, 0, bw, topH);
+        // 顶栏 6 个按钮，悬浮时左边多出拖动手柄
+        float hw = handleW();
+        if (flt) addZone("float", "drag", 0, 0, hw, topH);
+        float bw = (W - hw) / 6f;
+        addZone("top", "hide", hw, 0, bw, topH);
+        addZone("top", "lang", hw + bw, 0, bw, topH);
+        addZone("top", "sym", hw + bw * 2, 0, bw, topH);
+        addZone("top", "emoji", hw + bw * 3, 0, bw, topH);
+        addZone("top", "clip", hw + bw * 4, 0, bw, topH);
+        addZone("top", "settings", hw + bw * 5, 0, bw, topH);
         addZone("cand", "expand", W - dp(18), topH, dp(18), candH);
 
         if (screen == S_KEYS) {
@@ -585,6 +614,14 @@ public class ImeView extends View {
     @Override
     protected void onDraw(Canvas c) {
         super.onDraw(c);
+        if (flt) {
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(0x55000000);
+            c.drawRoundRect(new RectF(boardX + dp(0.5f), boardY + dp(2.5f),
+                    boardX + W - dp(0.5f), boardY + H + dp(4)), dp(12), dp(12), p);
+            c.save();
+            c.translate(boardX, boardY);
+        }
         drawBackground(c);
         drawTop(c);
         drawCands(c);
@@ -598,6 +635,7 @@ public class ImeView extends View {
         else if (screen == S_CLIP) drawClip(c);
         else if (screen == S_CAND) drawCandGrid(c);
         if (popupActive) drawPopup(c);
+        if (flt) c.restore();
     }
 
     private void drawBackground(Canvas c) {
@@ -646,13 +684,26 @@ public class ImeView extends View {
         float h = topH;
         p.setStyle(Paint.Style.FILL);
 
-        float bw = W / 6f;
+        float hw = handleW();
+        float bw = (W - hw) / 6f;
+        if (flt) {
+            float cx = hw / 2f, cy = h / 2f;
+            p.setStyle(Paint.Style.STROKE);
+            p.setStrokeWidth(dp(1.3f));
+            p.setColor(th.accent);
+            for (int i = -1; i <= 1; i++) {
+                c.drawLine(hw * 0.28f, cy + i * dp(3.2f), hw * 0.72f, cy + i * dp(3.2f), p);
+            }
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(th.stroke);
+            c.drawLine(hw, dp(4), hw, h - dp(4), p);
+        }
         String lang = "zh".equals(pack.id) ? methodMark() : ("en".equals(pack.id) ? "EN"
                 : (pack.name.length() > 2 ? pack.name.substring(0, 2) : pack.name));
         for (int i = 0; i < 6; i++) {
             boolean active = (i == 2 && screen == S_SYM) || (i == 3 && screen == S_EMOJI)
                     || (i == 4 && screen == S_CLIP);
-            float cx = i * bw + bw / 2f;
+            float cx = hw + i * bw + bw / 2f;
             float cy = h / 2f;
             int fg = active ? th.accent : th.sub;
             if (i == 1) {
@@ -1272,6 +1323,38 @@ public class ImeView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent ev) {
         float x = ev.getX(), y = ev.getY();
+        if (flt) {
+            int act0 = ev.getActionMasked();
+            if (act0 == MotionEvent.ACTION_DOWN) {
+                boolean inside = x >= boardX - dp(6) && x <= boardX + W + dp(6)
+                        && y >= boardY - dp(6) && y <= boardY + H + dp(6);
+                if (!inside) {
+                    if (host != null) host.hide();
+                    return true;
+                }
+                if (x <= boardX + handleW() && y <= boardY + topH) {
+                    dragBoard = true;
+                    dragBoardY0 = y;
+                    dragShift0 = boardShift();
+                    return true;
+                }
+            } else if (dragBoard) {
+                if (act0 == MotionEvent.ACTION_MOVE) {
+                    setBoardY(dragShift0 + (dragBoardY0 - y) / boardTravel);
+                    invalidate();
+                    return true;
+                }
+                if (act0 == MotionEvent.ACTION_UP || act0 == MotionEvent.ACTION_CANCEL) {
+                    setBoardY(dragShift0 + (dragBoardY0 - y) / boardTravel);
+                    Prefs.setFloatY(ctx, boardShift());
+                    dragBoard = false;
+                    invalidate();
+                    return true;
+                }
+            }
+            x -= boardX;
+            y -= boardY;
+        }
         switch (ev.getActionMasked()) {
             case MotionEvent.ACTION_DOWN:
                 downX = x;

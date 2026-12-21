@@ -158,5 +158,26 @@ public final class Prefs {
         sp(c).edit().putString("vlang", v).apply();
     }
 
+    /** 悬浮键盘：键盘板离开屏幕底边，可上下拖动。 */
+    public static boolean floatOn(Context c) {
+        return sp(c).getBoolean("flt", false);
+    }
+
+    public static void setFloatOn(Context c, boolean v) {
+        sp(c).edit().putBoolean("flt", v).apply();
+    }
+
+    /** 悬浮位置，0 贴底、1 贴顶。 */
+    public static float floatY(Context c) {
+        float v = sp(c).getFloat("flty", 0.45f);
+        if (v < 0f) v = 0f;
+        if (v > 1f) v = 1f;
+        return v;
+    }
+
+    public static void setFloatY(Context c, float v) {
+        sp(c).edit().putFloat("flty", v).apply();
+    }
+
     private Prefs() {}
 }
