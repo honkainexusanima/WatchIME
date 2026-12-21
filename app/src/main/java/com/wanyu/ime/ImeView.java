@@ -912,6 +912,14 @@ public class ImeView extends View {
                     k.special ? th.sub : th.text);
             return;
         }
+        if ("t9".equals(k.act) && k.label.length() == 1
+                && k.label.charAt(0) >= '2' && k.label.charAt(0) <= '9') {
+            float size2 = dp(15);
+            text(c, k.label, r.centerX(), r.centerY() + dp(1), size2, th.text, false);
+            String letters = T9_LETTERS[k.label.charAt(0) - '0'];
+            text(c, letters, r.centerX(), r.bottom - dp(4), dp(6.5f), th.sub, false);
+            return;
+        }
         float size = dp(14);
         if (k.label.length() >= 3) size = dp(9);
         else if (k.label.length() == 2) size = dp(11);
