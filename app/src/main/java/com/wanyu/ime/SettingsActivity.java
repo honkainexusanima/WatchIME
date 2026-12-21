@@ -159,15 +159,8 @@ public class SettingsActivity extends Activity {
         big.setText("腕语输入法");
         big.setTextColor(0xFFF3F6FA);
         big.setTextSize(21);
-        big.setPadding(dp(6), dp(6), 0, dp(1));
+        big.setPadding(dp(6), dp(6), 0, dp(4));
         list.addView(big);
-
-        TextView sub = new TextView(this);
-        sub.setText("26 键拼音 · 全拼/简拼 · 繁简 · 表情 · 剪贴板");
-        sub.setTextColor(0xFF7C8494);
-        sub.setTextSize(8.5f);
-        sub.setPadding(dp(6), 0, 0, dp(6));
-        list.addView(sub);
 
         // 组 1：键盘
         LinearLayout g1 = group();
@@ -176,16 +169,16 @@ public class SettingsActivity extends Activity {
                 langDialog();
             }
         });
-        row(g1, IconView.THEME, "主题", Prefs.theme(SettingsActivity.this) + " · 可下载更多",
+        row(g1, IconView.THEME, "主题", Prefs.theme(SettingsActivity.this),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         themeDialog();
                     }
                 });
         row(g1, IconView.TUNE, "偏好设置",
-                "大小 " + Math.round(Prefs.scale(SettingsActivity.this) * 100) + "% · 高度 "
+                "大小 " + Math.round(Prefs.scale(SettingsActivity.this) * 100) + "%，高度 "
                         + new String[]{"紧凑", "标准", "宽松"}[Prefs.rowSize(SettingsActivity.this)]
-                        + " · 振动 " + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
+                        + "，振动 " + (Prefs.vib(SettingsActivity.this) ? "开" : "关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         prefsDialog();
@@ -193,8 +186,8 @@ public class SettingsActivity extends Activity {
                 });
         row(g1, IconView.CHECK, "文字纠正",
                 "繁体 " + (Prefs.trad(SettingsActivity.this) ? "开" : "关")
-                        + " · 生僻字 " + (Prefs.rare(SettingsActivity.this) ? "开" : "关")
-                        + " · 联想 " + (Prefs.assoc(SettingsActivity.this) ? "开" : "关"),
+                        + "，生僻字 " + (Prefs.rare(SettingsActivity.this) ? "开" : "关")
+                        + "，联想 " + (Prefs.assoc(SettingsActivity.this) ? "开" : "关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         correctDialog();
@@ -210,14 +203,14 @@ public class SettingsActivity extends Activity {
         // 组 2：词库、剪贴板、表情
         LinearLayout g2 = group();
         row(g2, IconView.BOOK, "词典",
-                "用户词 " + Dict.get(this).userWords().size() + " 条 · 在线 40 个词库包",
+                "用户词 " + Dict.get(this).userWords().size() + " 条，在线 40 个包",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         dictDialog();
                     }
                 });
         row(g2, IconView.CLIP, "剪贴板",
-                "最多 " + Prefs.clipMax(this) + " 条 · 自动保存"
+                "最多 " + Prefs.clipMax(this) + " 条，自动保存"
                         + (Prefs.autoClip(this) ? " 开" : " 关"),
                 new View.OnClickListener() {
                     public void onClick(View v) {
@@ -225,15 +218,15 @@ public class SettingsActivity extends Activity {
                     }
                 });
         row(g2, IconView.EMOJI, "表情符号",
-                EmojiStore.GROUPS.length + " 组 · 可搜索 · 顶栏表情键直接呼出",
+                EmojiStore.GROUPS.length + " 组，可搜索",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new AlertDialog.Builder(SettingsActivity.this,
                                 android.R.style.Theme_Material_Dialog_Alert)
                                 .setTitle("表情符号")
-                                .setMessage("目前收录 " + EmojiStore.get(SettingsActivity.this).size() + " 个表情，分 "
-                                        + EmojiStore.GROUPS.length + " 组：表情、人物、动物、食物、"
-                                        + "出行、活动、物品、符号、旗帜。\n\n输入框里点顶栏的表情键，再点底部「搜索」可按关键词找表情。")
+                                .setMessage("共 " + EmojiStore.get(SettingsActivity.this).size() + " 个，" + EmojiStore.GROUPS.length
+                                        + " 组：表情、人物、动物、食物、出行、活动、物品、符号、旗帜。\n"
+                                        + "输入时点顶栏表情键呼出，底部「搜索」按关键词查找。")
                                 .setPositiveButton("知道了", null).show();
                     }
                 });
@@ -241,33 +234,25 @@ public class SettingsActivity extends Activity {
 
         // 组 3：高级与关于
         LinearLayout g3 = group();
-        row(g3, IconView.ADV, "高级", "下载诊断 · 检查更新 · 启用输入法",
+        row(g3, IconView.ADV, "高级", "诊断、更新、启用",
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         advancedDialog();
                     }
                 });
-        row(g3, IconView.INFO, "关于", "v" + versionLabel() + " · 纯本地引擎 · 无广告",
+        row(g3, IconView.INFO, "关于", "v" + versionLabel(),
                 new View.OnClickListener() {
                     public void onClick(View v) {
                         new AlertDialog.Builder(SettingsActivity.this,
                                 android.R.style.Theme_Material_Dialog_Alert)
                                 .setTitle("关于腕语输入法")
-                                .setMessage("版本 " + versionLabel() + "\n\n拼音词库 18 万条、表情 1900+、"
-                                        + "繁简转换、剪贴板、主题与字体下载。\n\n更新与字体、主题、语言包、"
-                                        + "词库均来自 GitHub 公开仓库，可离线使用核心输入。")
+                                .setMessage("版本 " + versionLabel() + "\n拼音词库 18 万条，表情 1923 个。\n"
+                                        + "更新、字体、主题、词库来自 GitHub。")
                                 .setPositiveButton("关闭", null).show();
                     }
                 });
         list.addView(g3);
 
-        TextView foot = new TextView(this);
-        foot.setText("仿 Gboard 设置结构：语言 · 主题 · 偏好 · 文字纠正 · 词典 · 剪贴板 · 高级");
-        foot.setTextColor(0xFF4E5665);
-        foot.setTextSize(7.5f);
-        foot.setGravity(Gravity.CENTER);
-        foot.setPadding(0, dp(8), 0, 0);
-        list.addView(foot);
     }
 
     private LinearLayout group() {
@@ -346,14 +331,14 @@ public class SettingsActivity extends Activity {
 
     private String currentLangLabel() {
         LangPack p = LangPack.get(this, Prefs.lang(this));
-        return p.name + " · 可下载更多语言包";
+        return p.name;
     }
 
     private String fontLabel() {
         String f = Prefs.font(this);
-        if (f == null || f.length() == 0) return "系统默认 · 可下载/导入字体";
+        if (f == null || f.length() == 0) return "系统默认";
         FontStore.Item it = FontStore.find(f);
-        return (it == null ? f : it.name) + " · 可更换";
+        return it == null ? f : it.name;
     }
 
     // ---------------- 二级设置页（仿 Gboard 的 Preferences / Text correction / Advanced） ----------------
@@ -418,9 +403,7 @@ public class SettingsActivity extends Activity {
     private void showEnableGuide() {
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("启用腕语输入法")
-                .setMessage("1. 打开手表「设置」\n2. 进入「语言和输入法 / 输入法」\n3. 勾选「腕语输入法」\n"
-                        + "4. 在「当前输入法」中选择「腕语输入法」\n\n点击输入框即可弹出键盘。\n\n"
-                        + "收起键盘：键盘顶栏最左侧「▾」。")
+                .setMessage("手表设置 → 语言和输入法 → 勾选并选为当前输入法。\n收起键盘：顶栏最左「▾」。")
                 .setPositiveButton("知道了", null).show();
     }
 
