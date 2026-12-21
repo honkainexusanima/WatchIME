@@ -33,6 +33,9 @@ public class ImeView extends View {
         void openLangMenu();
         void toast(String s);
         String clipboard();
+        void cursor(int dir, boolean select);
+        void cursorLine(int dir, boolean select);
+        void editor(String act);
     }
 
     private static final int S_KEYS = 0;
@@ -41,6 +44,7 @@ public class ImeView extends View {
     private static final int S_CLIP = 3;
     private static final int S_CAND = 4;
     private static final int S_METHOD = 5;
+    private static final int S_EDIT = 6;
 
     private static final String[] SYM_CATS = {"常用", "标点", "数学", "符号", "单位", "数字"};
 
@@ -98,6 +102,10 @@ public class ImeView extends View {
     private int popupSel = 0;
     private final RectF popupRect = new RectF();
     private float popupCell;
+
+    private boolean spaceDrag = false;
+    private float dragX0;
+    private float dragAccum;
 
     private Runnable pendingLong;
     private Runnable repeatDel;
@@ -297,6 +305,8 @@ public class ImeView extends View {
             else buildKeyLayout();
         } else if (screen == S_METHOD) {
             buildMethodLayout();
+        } else if (screen == S_EDIT) {
+            buildEditLayout();
         } else if (screen == S_SYM) {
             buildSymLayout();
         } else if (screen == S_EMOJI) {
@@ -412,6 +422,47 @@ public class ImeView extends View {
         }
         addZone("method", "voice", 0, y + 5 * rh, W, rh);
         addZone("method", "more", 0, y + 6 * rh, W, rh);
+    }
+
+    private static final String[] EDIT_ACTS = {
+            "left", "right", "sleft", "sright",
+            "up", "down", "all", "paste",
+            "copy", "cut", "del", "back"
+    };
+    private static final String[] EDIT_LABELS = {
+            "←", "→", "选中←", "选中→",
+            "↑", "↓", "全选", "粘贴",
+            "复制", "剪切", "删除", "返回"
+    };
+
+    private void buildEditLayout() {
+        float y = bodyTop + dp(2);
+        float rh = (bodyH - dp(4)) / 3f;
+        float cw = W / 4f;
+        for (int i = 0; i < EDIT_ACTS.length; i++) {
+            int r = i / 4, c = i % 4;
+            addZone("edit", EDIT_ACTS[i], c * cw + dp(1.5f), y + r * rh + dp(1.5f),
+                    cw - dp(3), rh - dp(3));
+        }
+    }
+
+    private void drawEdit(Canvas c) {
+        float y = bodyTop + dp(2);
+        float rh = (bodyH - dp(4)) / 3f;
+        float cw = W / 4f;
+        for (int i = 0; i < EDIT_ACTS.length; i++) {
+            int r = i / 4, col = i % 4;
+            RectF rc = new RectF(col * cw + dp(1.5f), y + r * rh + dp(1.5f),
+                    (col + 1) * cw - dp(1.5f), y + (r + 1) * rh - dp(1.5f));
+            boolean mark = "paste".equals(EDIT_ACTS[i]) || "back".equals(EDIT_ACTS[i]);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(mark ? (th.accent & 0x22FFFFFF) : th.key);
+            c.drawRoundRect(rc, dp(7), dp(7), p);
+            String lab = EDIT_LABELS[i];
+            float size = lab.length() == 1 ? dp(15) : dp(10);
+            text(c, lab, rc.centerX(), textY(rc, size), size,
+                    "back".equals(EDIT_ACTS[i]) ? th.accent : th.text, lab.length() == 1);
+        }
     }
 
     private void buildSymLayout() {
@@ -541,6 +592,7 @@ public class ImeView extends View {
             if ("hand".equals(mode) && "zh".equals(pack.id) && Hand.installed(ctx)) drawHand(c);
             else drawKeys(c);
         } else if (screen == S_METHOD) drawMethod(c);
+        else if (screen == S_EDIT) drawEdit(c);
         else if (screen == S_SYM) drawSym(c);
         else if (screen == S_EMOJI) drawEmoji(c);
         else if (screen == S_CLIP) drawClip(c);
@@ -1244,6 +1296,11 @@ public class ImeView extends View {
                 }
                 if (screen == S_KEYS) {
                     pressed = keyAt(x, y);
+                    if (pressed != null && "space".equals(pressed.act)) {
+                        spaceDrag = false;
+                        dragX0 = x;
+                        dragAccum = 0;
+                    }
                     if (pressed != null) {
                         bump();
                         scheduleLong(new Runnable() {
@@ -1301,6 +1358,24 @@ public class ImeView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (pressed != null && "space".equals(pressed.act)) {
+                    float dx = x - dragX0;
+                    if (!spaceDrag && Math.abs(dx) > dp(9)) spaceDrag = true;
+                    if (spaceDrag) {
+                        dragAccum += dx;
+                        dragX0 = x;
+                        float step = dp(11);
+                        while (dragAccum >= step) {
+                            if (host != null) host.cursor(1, false);
+                            dragAccum -= step;
+                        }
+                        while (dragAccum <= -step) {
+                            if (host != null) host.cursor(-1, false);
+                            dragAccum += step;
+                        }
+                        return true;
+                    }
+                }
                 if (curStroke != null) {
                     addHandPoint(x, y);
                     invalidate();
@@ -1347,7 +1422,9 @@ public class ImeView extends View {
                     return true;
                 }
                 if (pressed != null) {
-                    boolean skip = longFired && "back".equals(pressed.act);
+                    boolean skip = (longFired && ("back".equals(pressed.act) || "space".equals(pressed.act)))
+                            || (spaceDrag && "space".equals(pressed.act));
+                    spaceDrag = false;
                     if (!skip && pressed.x <= x && x <= pressed.x + pressed.w
                             && pressed.y <= y && y <= pressed.y + pressed.h) {
                         clickKey(pressed);
@@ -1449,6 +1526,12 @@ public class ImeView extends View {
     private void onLongKey(final Key k) {
         if (k == null) return;
         longFired = true;
+        if ("space".equals(k.act)) {
+            screen = S_EDIT;
+            layoutPanel();
+            invalidate();
+            return;
+        }
         if ("char".equals(k.act)) {
             ArrayList<String> opts = variants(k.label);
             if (opts.size() > 1) {
@@ -1694,6 +1777,31 @@ public class ImeView extends View {
             candPage = 0;
             layoutPanel();
             invalidate();
+            return;
+        }
+        if ("edit".equals(a)) {
+            String act = z.arg;
+            if ("back".equals(act)) {
+                screen = S_KEYS;
+                layoutPanel();
+                invalidate();
+                return;
+            }
+            if ("left".equals(act) || "right".equals(act) || "sleft".equals(act) || "sright".equals(act)) {
+                int dir = ("left".equals(act) || "sleft".equals(act)) ? -1 : 1;
+                boolean sel = act.startsWith("s");
+                if (host != null) host.cursor(dir, sel);
+                return;
+            }
+            if ("up".equals(act) || "down".equals(act)) {
+                if (host != null) host.cursorLine("up".equals(act) ? -1 : 1, false);
+                return;
+            }
+            if ("del".equals(act)) {
+                backspace();
+                return;
+            }
+            if (host != null) host.editor(act);
             return;
         }
         if ("method".equals(a)) {

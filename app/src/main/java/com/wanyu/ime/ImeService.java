@@ -6,6 +6,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.inputmethodservice.InputMethodService;
 import android.os.Build;
+import android.os.SystemClock;
+import android.view.inputmethod.ExtractedText;
+import android.view.inputmethod.ExtractedTextRequest;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -149,6 +152,122 @@ public class ImeService extends InputMethodService implements ImeView.Host {
             startActivity(i);
         } catch (Exception e) {
             Toast.makeText(this, "无法打开设置：" + e.getMessage(), Toast.LENGTH_SHORT).show();
+        }
+    }
+
+
+    /** 光标移动：dir 负数向左、正数向右，单位是字符；select 为真时扩选。 */
+    public void cursor(int dir, boolean select) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null || dir == 0) return;
+        try {
+            ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
+            if (et != null && et.text != null) {
+                int len = et.text.length();
+                int s = et.selectionStart, e = et.selectionEnd;
+                if (s < 0 || e < 0) {
+                    s = e = Math.min(Math.max(0, s), len);
+                }
+                int pos;
+                int a, b2;
+                if (select) {
+                    if (s == e) {
+                        a = Math.min(s, s + dir);
+                        b2 = Math.max(s, s + dir);
+                    } else {
+                        // 已有选中区间时，继续按方向扩或缩
+                        if (dir > 0) {
+                            a = s;
+                            b2 = Math.min(len, e + dir);
+                        } else {
+                            a = Math.max(0, s + dir);
+                            b2 = e;
+                        }
+                    }
+                    ic.setSelection(a, b2);
+                    return;
+                }
+                pos = (s != e ? (dir > 0 ? e : s) : s) + dir;
+                if (pos < 0) pos = 0;
+                if (pos > len) pos = len;
+                ic.setSelection(pos, pos);
+                return;
+            }
+        } catch (Exception ignored) {
+        }
+        int key = dir > 0 ? KeyEvent.KEYCODE_DPAD_RIGHT : KeyEvent.KEYCODE_DPAD_LEFT;
+        int n = Math.min(Math.abs(dir), 4);
+        for (int i = 0; i < n; i++) {
+            if (!select) {
+                sendDownUpKeyEvents(key);
+            } else {
+                long t = SystemClock.uptimeMillis();
+                ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_SHIFT_ON));
+                ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, key, 0, KeyEvent.META_SHIFT_ON));
+            }
+        }
+    }
+
+    /** 上下移动/整行跳转：按方向键处理。 */
+    public void cursorLine(int dir, boolean select) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        int key = dir > 0 ? KeyEvent.KEYCODE_DPAD_DOWN : KeyEvent.KEYCODE_DPAD_UP;
+        if (!select) {
+            sendDownUpKeyEvents(key);
+            return;
+        }
+        long t = SystemClock.uptimeMillis();
+        ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_DOWN, key, 0, KeyEvent.META_SHIFT_ON));
+        ic.sendKeyEvent(new KeyEvent(t, t, KeyEvent.ACTION_UP, key, 0, KeyEvent.META_SHIFT_ON));
+    }
+
+    /** 编辑动作：全选、复制、剪切、粘贴。 */
+    public void editor(String act) {
+        InputConnection ic = getCurrentInputConnection();
+        if (ic == null) return;
+        try {
+            if ("all".equals(act)) {
+                if (!ic.performContextMenuAction(android.R.id.selectAll)) {
+                    ExtractedText et = ic.getExtractedText(new ExtractedTextRequest(), 0);
+                    if (et != null && et.text != null) ic.setSelection(0, et.text.length());
+                }
+                return;
+            }
+            if ("copy".equals(act)) {
+                CharSequence sel = ic.getSelectedText(0);
+                if (sel == null || sel.length() == 0) {
+                    toast("先选中文字");
+                    return;
+                }
+                if (cm == null) cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("wanyu", sel));
+                toast("已复制");
+                return;
+            }
+            if ("cut".equals(act)) {
+                CharSequence sel = ic.getSelectedText(0);
+                if (sel == null || sel.length() == 0) {
+                    toast("先选中文字");
+                    return;
+                }
+                if (cm == null) cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("wanyu", sel));
+                ic.commitText("", 1);
+                toast("已剪切");
+                return;
+            }
+            if ("paste".equals(act)) {
+                String s2 = clipboard();
+                if (s2 == null || s2.length() == 0) {
+                    if (!ic.performContextMenuAction(android.R.id.paste)) toast("剪贴板是空的");
+                    return;
+                }
+                ic.commitText(s2, 1);
+                return;
+            }
+        } catch (Exception e) {
+            toast("操作失败");
         }
     }
 
