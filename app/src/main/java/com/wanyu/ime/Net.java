@@ -51,6 +51,44 @@ public final class Net {
         }
     }
 
+    /** 多源取文本：按顺序尝试，返回首个成功结果；全失败抛出最后一个错误。 */
+    public static String getTextFrom(String[] urls, int timeout) throws IOException {
+        IOException last = null;
+        for (int i = 0; i < urls.length; i++) {
+            if (urls[i] == null || urls[i].length() == 0) continue;
+            try {
+                String t = getText(urls[i], timeout);
+                if (t != null && t.length() > 0) return t;
+                last = new IOException("空响应 " + host(urls[i]));
+            } catch (IOException e) {
+                last = new IOException(e.getMessage() + " @ " + host(urls[i]));
+            }
+        }
+        throw last == null ? new IOException("没有可用下载源") : last;
+    }
+
+    /** 多源下载：任一源成功且校验通过即返回。 */
+    public static boolean downloadFrom(String[] urls, File dst, String sha256, Progress cb) throws IOException {
+        IOException last = null;
+        for (int i = 0; i < urls.length; i++) {
+            if (urls[i] == null || urls[i].length() == 0) continue;
+            try {
+                return download(urls[i], dst, sha256, cb);
+            } catch (IOException e) {
+                last = new IOException(e.getMessage() + " @ " + host(urls[i]));
+            }
+        }
+        throw last == null ? new IOException("没有可用下载源") : last;
+    }
+
+    private static String host(String url) {
+        try {
+            return new URL(url).getHost();
+        } catch (Exception e) {
+            return url;
+        }
+    }
+
     /** 下载到本地，成功返回 true；会校验 sha256（若提供）。 */
     public static boolean download(String url, File dst, String sha256, Progress cb) throws IOException {
         File tmp = new File(dst.getAbsolutePath() + ".part");
@@ -115,11 +153,13 @@ public final class Net {
         HttpURLConnection conn = null;
         try {
             conn = (HttpURLConnection) new URL(url).openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
-            conn.setRequestMethod("HEAD");
+            conn.setConnectTimeout(6000);
+            conn.setReadTimeout(6000);
+            conn.setRequestMethod("GET");
             conn.setRequestProperty("User-Agent", "WanYuIME");
-            return conn.getResponseCode() == 200;
+            conn.setRequestProperty("Range", "bytes=0-1");
+            int code = conn.getResponseCode();
+            return code == 200 || code == 206;
         } catch (Exception e) {
             return false;
         } finally {

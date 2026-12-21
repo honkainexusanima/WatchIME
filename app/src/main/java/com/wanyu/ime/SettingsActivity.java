@@ -9,9 +9,11 @@ import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
 import android.view.View;
@@ -46,6 +48,7 @@ public class SettingsActivity extends Activity {
         long size;
         String sha;
         String url;
+        String url2;
     }
 
     private interface IndexCb {
@@ -156,7 +159,12 @@ public class SettingsActivity extends Activity {
                 refreshRows();
             }
         });
-        addRow("检查更新", "当前版本 " + App.VERSION_NAME, new View.OnClickListener() {
+        addRow("下载诊断", "看看哪条下载线路通", new View.OnClickListener() {
+            public void onClick(View v) {
+                diagnose();
+            }
+        });
+        addRow("检查更新", "当前版本 " + versionLabel(), new View.OnClickListener() {
             public void onClick(View v) {
                 checkUpdate();
             }
@@ -178,7 +186,7 @@ public class SettingsActivity extends Activity {
             public void onClick(View v) {
                 new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
                         .setTitle("关于腕语输入法")
-                        .setMessage("版本 " + App.VERSION_NAME + "\n\n拼音词库 18 万条、表情 1900+、繁简转换、剪贴板、主题与字体下载。\n\n更新与字体、主题、语言包均来自 GitHub 公开仓库，可离线使用核心输入。")
+                        .setMessage("版本 " + versionLabel() + "\n\n拼音词库 18 万条、表情 1900+、繁简转换、剪贴板、主题与字体下载。\n\n更新与字体、主题、语言包均来自 GitHub 公开仓库，可离线使用核心输入。")
                         .setPositiveButton("关闭", null).show();
             }
         });
@@ -441,7 +449,18 @@ public class SettingsActivity extends Activity {
                 });
                 return true;
             } catch (Exception e2) {
-                return false;
+                try {
+                    String jsd = "https://cdn.jsdelivr.net/gh/honkainexusanima/MiyousheWatch-update@main/fonts/compressed/"
+                            + it.file;
+                    Net.download(jsd, dst, it.sha, new Net.Progress() {
+                        public void onProgress(long done, long total) {
+                            updateProgress(pd, done, total);
+                        }
+                    });
+                    return true;
+                } catch (Exception e3) {
+                    return false;
+                }
             }
         }
     }
@@ -638,6 +657,41 @@ public class SettingsActivity extends Activity {
                 }).show();
     }
 
+    // ---------------- 诊断 ----------------
+
+    private void diagnose() {
+        final ProgressDialog pd = progress("测试下载线路");
+        new Thread(new Runnable() {
+            public void run() {
+                final StringBuilder sb = new StringBuilder();
+                String[] names = {"豆包 CDN", "jsDelivr", "GitHub raw", "GitHub API"};
+                for (int i = 0; i < App.SOURCES.length; i++) {
+                    long t0 = System.currentTimeMillis();
+                    String r;
+                    try {
+                        String body = Net.getText(App.SOURCES[i], 9000);
+                        r = "正常 (" + body.length() + " 字节)";
+                    } catch (Exception e) {
+                        String m = e.getMessage() == null ? e.toString() : e.getMessage();
+                        if (m.length() > 60) m = m.substring(0, 60) + "…";
+                        r = "失败: " + m;
+                    }
+                    sb.append(names[i]).append(" · ").append(System.currentTimeMillis() - t0).append("ms · ")
+                            .append(r).append('\n');
+                }
+                ui.post(new Runnable() {
+                    public void run() {
+                        pd.dismiss();
+                        new AlertDialog.Builder(SettingsActivity.this, android.R.style.Theme_Material_Dialog_Alert)
+                                .setTitle("下载线路")
+                                .setMessage(sb.toString())
+                                .setPositiveButton("知道了", null).show();
+                    }
+                });
+            }
+        }).start();
+    }
+
     // ---------------- 更新 ----------------
 
     private void checkUpdate() {
@@ -722,6 +776,20 @@ public class SettingsActivity extends Activity {
     }
 
     private void installApk(File f) {
+        // Android 8+ 需要「安装未知应用」授权，否则点安装没有任何反应
+        if (Build.VERSION.SDK_INT >= 26) {
+            try {
+                if (!getPackageManager().canRequestPackageInstalls()) {
+                    Toast.makeText(this, "请先允许腕语输入法安装应用", Toast.LENGTH_LONG).show();
+                    Intent s = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:" + getPackageName()));
+                    s.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(s);
+                    return;
+                }
+            } catch (Exception ignored) {
+            }
+        }
         try {
             Uri uri = ApkProvider.uriFor(this, f);
             Intent i = new Intent(Intent.ACTION_VIEW);
@@ -729,7 +797,8 @@ public class SettingsActivity extends Activity {
             i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(i);
         } catch (Exception e) {
-            Toast.makeText(this, "无法启动安装器：" + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "没有可用的安装器，安装包已存到：\n" + f.getAbsolutePath(),
+                    Toast.LENGTH_LONG).show();
         }
     }
 
@@ -739,6 +808,22 @@ public class SettingsActivity extends Activity {
         void onPick(DlItem it);
     }
 
+    private String indexMirror(String path) {
+        if ("dicts/".equals(path)) return App.CDN_DICTS;
+        if ("packs/".equals(path)) return App.CDN_PACKS;
+        if ("themes/".equals(path)) return App.CDN_THEMES;
+        if ("langs/".equals(path)) return App.CDN_LANGS;
+        return null;
+    }
+
+    private String versionLabel() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return App.VERSION_NAME;
+        }
+    }
+
     private void downloadList(final String path, final String title, final IndexCb cb) {
         final ProgressDialog pd = progress("获取列表");
         new Thread(new Runnable() {
@@ -746,8 +831,12 @@ public class SettingsActivity extends Activity {
                 ArrayList<DlItem> items = new ArrayList<DlItem>();
                 String err = null;
                 try {
-                    String url = App.RAW + path + "index.json?t=" + System.currentTimeMillis();
-                    String body = Net.getText(url, 12000);
+                    String cdn = indexMirror(path);
+                    ArrayList<String> urls = new ArrayList<String>();
+                    if (cdn != null) urls.add(cdn);
+                    urls.add(App.JSD + path + "index.json");
+                    urls.add(App.RAW + path + "index.json?t=" + System.currentTimeMillis());
+                    String body = Net.getTextFrom(urls.toArray(new String[0]), 12000);
                     JSONObject o = new JSONObject(body);
                     JSONArray arr = o.optJSONArray("items");
                     if (arr != null) {
@@ -759,6 +848,7 @@ public class SettingsActivity extends Activity {
                             d.size = it.optLong("size", 0);
                             d.sha = it.optString("sha256", "");
                             d.url = it.optString("url", App.RAW + path + d.file);
+                            d.url2 = App.RAW + path + d.file;
                             if (d.file.length() > 0) items.add(d);
                         }
                     }
@@ -800,7 +890,7 @@ public class SettingsActivity extends Activity {
                 boolean ok = false;
                 String err = "";
                 try {
-                    Net.download(it.url, dst, it.sha, new Net.Progress() {
+                    Net.downloadFrom(new String[]{it.url, it.url2}, dst, it.sha, new Net.Progress() {
                         public void onProgress(long d, long t) {
                             updateProgress(pd, d, t);
                         }

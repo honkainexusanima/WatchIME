@@ -46,18 +46,25 @@ public final class UpdateChecker {
     public static Info loadSync() throws Exception {
         String body = null;
         Exception first = null;
-        try {
-            body = fetch(App.API + "update.json?ref=main", "application/vnd.github.raw+json");
-        } catch (Exception e) {
-            first = e;
-        }
-        if (body == null || !body.trim().startsWith("{")) {
+        String[] urls = new String[]{
+                App.API + "update.json?ref=main",
+                App.JSD + "update.json",
+                App.RAW + "update.json?t=" + System.currentTimeMillis()
+        };
+        for (int i = 0; i < urls.length; i++) {
             try {
-                body = fetch(App.RAW + "update.json?t=" + System.currentTimeMillis(), "application/json");
+                String t = fetch(urls[i], "application/vnd.github.raw+json");
+                if (t != null && t.trim().startsWith("{")) {
+                    body = t;
+                    break;
+                }
             } catch (Exception e) {
-                if (first != null) throw first;
-                throw e;
+                if (first == null) first = e;
             }
+        }
+        if (body == null) {
+            if (first != null) throw first;
+            throw new IOException("update.json 获取失败");
         }
         JSONObject o = new JSONObject(body);
         Info info = new Info();
