@@ -2,3 +2,4 @@ build/
 /data/
 *.part
 out/
+tools/data/codesrc/

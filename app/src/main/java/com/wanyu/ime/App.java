@@ -2,8 +2,8 @@ package com.wanyu.ime;
 
 /** 应用常量与更新源。 */
 public final class App {
-    public static final String VERSION_NAME = "1.7.0";
-    public static final int VERSION_CODE = 21;
+    public static final String VERSION_NAME = "1.8.0";
+    public static final int VERSION_CODE = 22;
     public static final String REPO = "honkainexusanima/WatchIME-update";
     public static final String RAW = "https://raw.githubusercontent.com/honkainexusanima/WatchIME-update/main/";
     public static final String API = "https://api.github.com/repos/honkainexusanima/WatchIME-update/contents/";
@@ -14,6 +14,7 @@ public final class App {
     public static final String CDN_PACKS = "https://aka.doubaocdn.com/s/F8R2fbL0lO";
     public static final String CDN_THEMES = "https://aka.doubaocdn.com/s/J7gMZRR2V8";
     public static final String CDN_LANGS = "https://aka.doubaocdn.com/s/4cgvjHWqf9";
+    public static final String CDN_CODES = "https://aka.doubaocdn.com/s/zRkzOntsm2";
 
     /** 下载源图标：给诊断页用。 */
     public static final String[] SOURCES = new String[]{

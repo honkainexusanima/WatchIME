@@ -40,6 +40,7 @@ public class ImeView extends View {
     private static final int S_EMOJI = 2;
     private static final int S_CLIP = 3;
     private static final int S_CAND = 4;
+    private static final int S_METHOD = 5;
 
     private static final String[] SYM_CATS = {"常用", "标点", "数学", "符号", "单位", "数字"};
 
@@ -102,6 +103,19 @@ public class ImeView extends View {
     private Runnable repeatDel;
 
     private String[] enWords = new String[0];
+
+    /** 中文输入方式：py26 全键盘拼音 / t9 九键 / wubi 五笔 / cangjie 仓颉 / hand 手写。 */
+    private String mode = "py26";
+    private CodeTable codes;
+    private Hand hand;
+    private boolean handBusy = false;
+    private final ArrayList<float[]> strokes = new ArrayList<float[]>();
+    private final ArrayList<String> handCands = new ArrayList<String>();
+    private float[] curStroke;
+    private int curStrokeN = 0;
+    private static final String[] METHOD_IDS = {"py26", "t9", "wubi", "cangjie", "hand"};
+    private static final String[] METHOD_NAMES = {"全键盘拼音", "九键拼音", "五笔", "仓颉", "手写"};
+    private static final String[] T9_LETTERS = {"", "", "abc", "def", "ghi", "jkl", "mno", "pqrs", "tuv", "wxyz"};
     private boolean readyTick = false;
 
     public ImeView(Context c) {
@@ -132,6 +146,14 @@ public class ImeView extends View {
         tfBold = Typeface.create(tf, Typeface.BOLD);
         bgShader = null;
         pack = LangPack.get(ctx, Prefs.lang(ctx));
+        mode = Prefs.method(ctx);
+        codes = null;
+        if ("wubi".equals(mode)) codes = CodeTable.get(ctx, "wubi86");
+        else if ("cangjie".equals(mode)) codes = CodeTable.get(ctx, "cangjie5");
+        if (codes == null && ("wubi".equals(mode) || "cangjie".equals(mode))) {
+            // 码表还没下载，退回拼音，避免出现按不出字的空键盘
+            mode = "py26";
+        }
         requestLayout();
         invalidate();
     }
@@ -205,6 +227,8 @@ public class ImeView extends View {
         reloadClip();
         screen = S_KEYS;
         emojiSearch = false;
+        strokes.clear();
+        handCands.clear();
         buf.setLength(0);
         assocMode = false;
         prevWord = "";
@@ -268,7 +292,11 @@ public class ImeView extends View {
         addZone("cand", "expand", W - dp(18), topH, dp(18), candH);
 
         if (screen == S_KEYS) {
-            buildKeyLayout();
+            if ("hand".equals(mode) && "zh".equals(pack.id) && Hand.installed(ctx)) buildHandLayout();
+            else if ("t9".equals(mode) && "zh".equals(pack.id)) buildT9Layout();
+            else buildKeyLayout();
+        } else if (screen == S_METHOD) {
+            buildMethodLayout();
         } else if (screen == S_SYM) {
             buildSymLayout();
         } else if (screen == S_EMOJI) {
@@ -330,6 +358,60 @@ public class ImeView extends View {
             String ch = String.valueOf(chars.charAt(i));
             keys.add(new Key(ch, "char", ch, x + i * (cw + gap), y, cw, h, false));
         }
+    }
+
+    /** 九键：数字键带字母，候选仍是拼音词库。 */
+    private void buildT9Layout() {
+        float x0 = dp(2.5f);
+        float w = W - dp(5);
+        float y = bodyTop + dp(2.5f);
+        float gap = dp(3);
+        float cw = (w - gap * 3) / 4f;
+        String[][] grid = new String[][]{
+                {"1", "2", "3", "⌫"},
+                {"4", "5", "6", "'"},
+                {"7", "8", "9", "空格"},
+                {"?123", "0", "。", "↵"}
+        };
+        for (int r = 0; r < 4; r++) {
+            for (int c = 0; c < 4; c++) {
+                String lab = grid[r][c];
+                String act = "t9";
+                if ("⌫".equals(lab)) act = "back";
+                else if ("空格".equals(lab)) act = "space";
+                else if ("↵".equals(lab)) act = "enter";
+                else if ("?123".equals(lab)) act = "panel";
+                keys.add(new Key(lab, act, "panel".equals(act) ? "sym" : lab,
+                        x0 + c * (cw + gap), y + r * rowH, cw, rowH - gap,
+                        "back".equals(act) || "space".equals(act) || "enter".equals(act) || "panel".equals(act)));
+            }
+        }
+    }
+
+    /** 手写：上面是写字区，下面一排撤销、清空、空格、退格、回车。 */
+    private void buildHandLayout() {
+        float funcH = dp(26);
+        float y = H - funcH;
+        float fw = W / 5f;
+        addZone("handact", "undo", 0, y, fw, funcH);
+        addZone("handact", "clear", fw, y, fw, funcH);
+        addZone("space", "", fw * 2, y, fw, funcH);
+        addZone("back", "", fw * 3, y, fw, funcH);
+        addZone("enter", "", fw * 4, y, fw, funcH);
+    }
+
+    /** 输入方式面板。 */
+    private void buildMethodLayout() {
+        float y = bodyTop + dp(2);
+        float rows = 7;
+        float rh = Math.min(rowH, (bodyH - dp(4)) / rows);
+        String[] ids = new String[]{"py26", "t9", "wubi", "cangjie", "hand"};
+        String[] names = METHOD_NAMES;
+        for (int i = 0; i < ids.length; i++) {
+            addZone("method", ids[i], 0, y + i * rh, W, rh);
+        }
+        addZone("method", "voice", 0, y + 5 * rh, W, rh);
+        addZone("method", "more", 0, y + 6 * rh, W, rh);
     }
 
     private void buildSymLayout() {
@@ -455,7 +537,10 @@ public class ImeView extends View {
         drawBackground(c);
         drawTop(c);
         drawCands(c);
-        if (screen == S_KEYS) drawKeys(c);
+        if (screen == S_KEYS) {
+            if ("hand".equals(mode) && "zh".equals(pack.id) && Hand.installed(ctx)) drawHand(c);
+            else drawKeys(c);
+        } else if (screen == S_METHOD) drawMethod(c);
         else if (screen == S_SYM) drawSym(c);
         else if (screen == S_EMOJI) drawEmoji(c);
         else if (screen == S_CLIP) drawClip(c);
@@ -510,7 +595,7 @@ public class ImeView extends View {
         p.setStyle(Paint.Style.FILL);
 
         float bw = W / 6f;
-        String lang = "zh".equals(pack.id) ? "中" : ("en".equals(pack.id) ? "EN"
+        String lang = "zh".equals(pack.id) ? methodMark() : ("en".equals(pack.id) ? "EN"
                 : (pack.name.length() > 2 ? pack.name.substring(0, 2) : pack.name));
         for (int i = 0; i < 6; i++) {
             boolean active = (i == 2 && screen == S_SYM) || (i == 3 && screen == S_EMOJI)
@@ -834,6 +919,120 @@ public class ImeView extends View {
                 k.special ? th.sub : th.text);
     }
 
+    private String methodMark() {
+        if ("t9".equals(mode)) return "九";
+        if ("wubi".equals(mode)) return "五";
+        if ("cangjie".equals(mode)) return "仓";
+        if ("hand".equals(mode)) return "手";
+        return "中";
+    }
+
+    private float methodRowH() {
+        return Math.min(rowH, (bodyH - dp(4)) / 7f);
+    }
+
+    private void drawMethod(Canvas c) {
+        float y = bodyTop + dp(2);
+        float rh = methodRowH();
+        String[] ids = new String[]{METHOD_IDS[0], METHOD_IDS[1], METHOD_IDS[2], METHOD_IDS[3], METHOD_IDS[4]};
+        String[] names = METHOD_NAMES;
+        for (int i = 0; i < ids.length; i++) {
+            RectF r = new RectF(dp(3), y + i * rh + dp(1), W - dp(3), y + (i + 1) * rh - dp(1));
+            boolean on = ids[i].equals(mode) && !"voice".equals(ids[i]);
+            p.setStyle(Paint.Style.FILL);
+            p.setColor(on ? (th.accent & 0x33FFFFFF) : th.key);
+            c.drawRoundRect(r, dp(7), dp(7), p);
+            float size = dp(11);
+            text(c, names[i], r.left + dp(12), textY(r, size), size, on ? th.accent : th.text, on);
+            String state;
+            boolean ok;
+            if ("py26".equals(ids[i]) || "t9".equals(ids[i])) {
+                state = "内置";
+                ok = true;
+            } else if ("wubi".equals(ids[i])) {
+                ok = CodeTable.installed(ctx, "wubi86");
+                state = ok ? "已下载" : "未下载";
+            } else if ("cangjie".equals(ids[i])) {
+                ok = CodeTable.installed(ctx, "cangjie5");
+                state = ok ? "已下载" : "未下载";
+            } else {
+                ok = Hand.installed(ctx);
+                state = ok ? "已下载" : "未下载";
+            }
+            p.setTextSize(dp(9));
+            float tw = p.measureText(state);
+            text(c, state, r.right - dp(10) - tw, textY(r, dp(9)), dp(9), ok ? th.sub : th.accent, false);
+        }
+        // 语音
+        RectF rv = new RectF(dp(3), y + 5 * rh + dp(1), W - dp(3), y + 6 * rh - dp(1));
+        p.setColor(th.key);
+        c.drawRoundRect(rv, dp(7), dp(7), p);
+        text(c, "语音输入", rv.left + dp(12), textY(rv, dp(11)), dp(11), th.text, false);
+        String vl = Prefs.voiceLang(ctx);
+        p.setTextSize(dp(9));
+        text(c, vl, rv.right - dp(10) - p.measureText(vl), textY(rv, dp(9)), dp(9), th.sub, false);
+        // 更多
+        RectF rm = new RectF(dp(3), y + 6 * rh + dp(1), W - dp(3), y + 7 * rh - dp(1));
+        p.setColor(th.key);
+        c.drawRoundRect(rm, dp(7), dp(7), p);
+        text(c, "更多设置", rm.left + dp(12), textY(rm, dp(11)), dp(11), th.sub, false);
+        chevron(c, rm.right - dp(9), rm.centerY(), dp(4), th.sub, 0);
+    }
+
+    private void drawHand(Canvas c) {
+        float top = bodyTop + dp(2);
+        float bottom = H - dp(26);
+        RectF box = new RectF(dp(3), top, W - dp(3), bottom - dp(2));
+        p.setStyle(Paint.Style.FILL);
+        p.setColor(th.key);
+        c.drawRoundRect(box, dp(8), dp(8), p);
+        // 笔迹
+        p.setStyle(Paint.Style.STROKE);
+        p.setStrokeWidth(dp(3.2f));
+        p.setStrokeCap(Paint.Cap.ROUND);
+        p.setStrokeJoin(Paint.Join.ROUND);
+        p.setColor(th.accent);
+        for (int i = 0; i < strokes.size(); i++) {
+            float[] st = strokes.get(i);
+            if (st.length < 4) continue;
+            Path path = new Path();
+            path.moveTo(st[0], st[1]);
+            for (int k = 2; k + 1 < st.length; k += 2) path.lineTo(st[k], st[k + 1]);
+            c.drawPath(path, p);
+        }
+        if (curStroke != null && curStrokeN >= 4) {
+            Path path = new Path();
+            path.moveTo(curStroke[0], curStroke[1]);
+            for (int k = 2; k + 1 < curStrokeN; k += 2) path.lineTo(curStroke[k], curStroke[k + 1]);
+            c.drawPath(path, p);
+        }
+        p.setStyle(Paint.Style.FILL);
+        if (strokes.isEmpty() && curStroke == null) {
+            text(c, "在此写字", box.centerX(), box.centerY() + dp(4), dp(11), th.sub, false);
+        } else if (handBusy) {
+            text(c, "识别中", box.centerX(), box.centerY() + dp(4), dp(10), th.sub, false);
+        }
+        // 底栏
+        float funcH = dp(26);
+        float y = H - funcH;
+        float fw = W / 5f;
+        String[] labels = new String[]{"撤销", "清空", "", "", ""};
+        for (int i = 0; i < 5; i++) {
+            RectF r = new RectF(i * fw + dp(1.5f), y + dp(2), (i + 1) * fw - dp(1.5f), y + funcH - dp(2));
+            p.setColor(th.key);
+            c.drawRoundRect(r, dp(7), dp(7), p);
+            if (i == 3) {
+                backIcon(c, r.centerX(), r.centerY(), Math.min(r.height() * 0.26f, dp(8)), th.sub);
+            } else if (i == 4) {
+                enterIcon(c, r.centerX(), r.centerY(), Math.min(r.height() * 0.30f, dp(9)), 0xFFFFFFFF);
+            } else if (i == 2) {
+                text(c, "空格", r.centerX(), textY(r, dp(9)), dp(9), th.sub, false);
+            } else {
+                text(c, labels[i], r.centerX(), textY(r, dp(9)), dp(9), th.sub, false);
+            }
+        }
+    }
+
     private void drawSym(Canvas c) {
         float tabH = dp(19);
         float tw = W / (float) SYM_CATS.length;
@@ -1024,6 +1223,17 @@ public class ImeView extends View {
                     updatePopupSel(x);
                     return true;
                 }
+                if (screen == S_KEYS && "hand".equals(mode) && "zh".equals(pack.id)
+                        && y > bodyTop + dp(1) && y < H - dp(26)) {
+                    strokes.clear();
+                    handCands.clear();
+                    cands.clear();
+                    curStroke = new float[256];
+                    curStrokeN = 0;
+                    addHandPoint(x, y);
+                    invalidate();
+                    return true;
+                }
                 if (screen == S_KEYS) {
                     pressed = keyAt(x, y);
                     if (pressed != null) {
@@ -1057,7 +1267,9 @@ public class ImeView extends View {
                     scheduleLong(new Runnable() {
                         public void run() {
                             longFired = true;
-                            if (host != null) host.openLangMenu();
+                            screen = S_METHOD;
+                            layoutPanel();
+                            invalidate();
                         }
                     });
                     return true;
@@ -1081,6 +1293,11 @@ public class ImeView extends View {
                 }
                 return true;
             case MotionEvent.ACTION_MOVE:
+                if (curStroke != null) {
+                    addHandPoint(x, y);
+                    invalidate();
+                    return true;
+                }
                 if (popupActive) {
                     updatePopupSel(x);
                     return true;
@@ -1095,6 +1312,17 @@ public class ImeView extends View {
                 return true;
             case MotionEvent.ACTION_UP:
                 cancelLong();
+                if (curStroke != null) {
+                    addHandPoint(x, y);
+                    float[] st = new float[curStrokeN];
+                    System.arraycopy(curStroke, 0, st, 0, curStrokeN);
+                    if (curStrokeN >= 4) strokes.add(st);
+                    curStroke = null;
+                    curStrokeN = 0;
+                    recognizeHand();
+                    invalidate();
+                    return true;
+                }
                 if (popupActive) {
                     updatePopupSel(x);
                     String s = popupOpts.get(popupSel);
@@ -1140,6 +1368,22 @@ public class ImeView extends View {
                 return true;
         }
         return super.onTouchEvent(ev);
+    }
+
+    /** 手写取点，间隔太近的丢掉。 */
+    private void addHandPoint(float x, float y) {
+        if (curStroke == null) return;
+        if (curStrokeN >= 2) {
+            float dx = x - curStroke[curStrokeN - 2], dy = y - curStroke[curStrokeN - 1];
+            if (dx * dx + dy * dy < dp(1.2f) * dp(1.2f)) return;
+        }
+        if (curStrokeN + 2 > curStroke.length) {
+            float[] n = new float[curStroke.length * 2];
+            System.arraycopy(curStroke, 0, n, 0, curStrokeN);
+            curStroke = n;
+        }
+        curStroke[curStrokeN++] = x;
+        curStroke[curStrokeN++] = y;
     }
 
     private void scheduleLong(final Runnable r) {
@@ -1344,7 +1588,11 @@ public class ImeView extends View {
 
     private void commitVariant(String s) {
         if (host == null) return;
-        if (s.length() == 1 && s.charAt(0) >= '0' && s.charAt(0) <= '9') {
+        if ("0".equals(s)) {
+            space();
+            return;
+        }
+        if (s.length() == 1 && s.charAt(0) >= '1' && s.charAt(0) <= '9') {
             typeChar(s);
             return;
         }
@@ -1371,6 +1619,8 @@ public class ImeView extends View {
         bump();
         if ("char".equals(k.act)) {
             typeChar(k.arg);
+        } else if ("t9".equals(k.act)) {
+            typeT9(k.arg);
         } else if ("shift".equals(k.act)) {
             if (caps) {
                 caps = false;
@@ -1436,6 +1686,41 @@ public class ImeView extends View {
             candPage = 0;
             layoutPanel();
             invalidate();
+            return;
+        }
+        if ("method".equals(a)) {
+            if ("voice".equals(z.arg)) {
+                screen = S_KEYS;
+                layoutPanel();
+                invalidate();
+                startVoice();
+                return;
+            }
+            if ("more".equals(z.arg)) {
+                screen = S_KEYS;
+                layoutPanel();
+                invalidate();
+                if (host != null) host.openSettings();
+                return;
+            }
+            pickMethod(z.arg);
+            return;
+        }
+        if ("handact".equals(a)) {
+            if ("undo".equals(z.arg)) {
+                if (!strokes.isEmpty()) {
+                    strokes.remove(strokes.size() - 1);
+                    invalidate();
+                }
+                return;
+            }
+            if ("clear".equals(z.arg)) {
+                strokes.clear();
+                handCands.clear();
+                cands.clear();
+                invalidate();
+                return;
+            }
             return;
         }
         if ("panel".equals(a)) {
@@ -1621,6 +1906,19 @@ public class ImeView extends View {
             invalidate();
             return;
         }
+        if ("zh".equals(pack.id) && ("wubi".equals(mode) || "cangjie".equals(mode))) {
+            if (s.length() == 1 && Character.isLetter(s.charAt(0)) && s.charAt(0) < 128) {
+                buf.append(Character.toLowerCase(s.charAt(0)));
+                refreshCands();
+                invalidate();
+                return;
+            }
+            if (host != null) {
+                if (buf.length() > 0) commitCand(0);
+                host.commit(s);
+            }
+            return;
+        }
         if ("zh".equals(pack.id)) {
             if (s.length() == 1 && s.charAt(0) >= 'a' && s.charAt(0) <= 'z') {
                 if (assocMode) {
@@ -1684,6 +1982,44 @@ public class ImeView extends View {
             layoutPanel();
         }
         invalidate();
+    }
+
+    /** 九键：数字进缓冲区，其他标点直接上屏。 */
+    private void typeT9(String s) {
+        if (s == null || s.length() == 0) return;
+        if (s.length() == 1 && s.charAt(0) >= '0' && s.charAt(0) <= '9') {
+            assocMode = false;
+            buf.append(s.charAt(0));
+            refreshCands();
+            invalidate();
+            return;
+        }
+        if ("'".equals(s)) return;
+        if (buf.length() > 0) commitCand(0);
+        if (host != null) host.commit(s);
+    }
+
+    /** 手写识别。 */
+    private void recognizeHand() {
+        if (strokes.isEmpty() || handBusy) return;
+        final ArrayList<float[]> copy = new ArrayList<float[]>(strokes);
+        handBusy = true;
+        new Thread(new Runnable() {
+            public void run() {
+                Hand h = Hand.get(ctx);
+                final String[] r = h == null ? new String[0] : h.recognize(copy, 12);
+                ui.post(new Runnable() {
+                    public void run() {
+                        handCands.clear();
+                        for (int i = 0; i < r.length; i++) handCands.add(r[i]);
+                        handBusy = false;
+                        cands.clear();
+                        cands.addAll(handCands);
+                        invalidate();
+                    }
+                });
+            }
+        }).start();
     }
 
     private void backspace() {
@@ -1784,6 +2120,10 @@ public class ImeView extends View {
             }
         }
         buf.setLength(0);
+        if ("zh".equals(pack.id) && "hand".equals(mode)) {
+            strokes.clear();
+            handCands.clear();
+        }
         if ("en".equals(pack.id)) {
             if (host != null) host.commit(" ");
             prevWord = "";
@@ -1814,6 +2154,12 @@ public class ImeView extends View {
                 ArrayList<Integer> r = emoji.search(buf.toString());
                 for (int i = 0; i < r.size(); i++) cands.add(emoji.emoji(r.get(i)));
             }
+        } else if ("zh".equals(pack.id) && "hand".equals(mode)) {
+            cands.addAll(handCands);
+        } else if ("zh".equals(pack.id) && ("wubi".equals(mode) || "cangjie".equals(mode))) {
+            if (buf.length() > 0 && codes != null) cands.addAll(codes.query(buf.toString(), 30));
+        } else if ("zh".equals(pack.id) && "t9".equals(mode)) {
+            if (buf.length() > 0) cands.addAll(dict.queryT9(buf.toString(), Prefs.rare(ctx)));
         } else if ("zh".equals(pack.id)) {
             if (buf.length() > 0) {
                 cands.addAll(dict.query(buf.toString(), Prefs.rare(ctx)));
@@ -1830,7 +2176,73 @@ public class ImeView extends View {
         }
     }
 
+    /** 切换中文输入方式：码表/模板没装就先提示去下载。 */
+    private void pickMethod(String id) {
+        if ("wubi".equals(id) && !CodeTable.installed(ctx, "wubi86")) {
+            if (host != null) host.toast("五笔码表未安装，设置 → 输入方式 里下载");
+            return;
+        }
+        if ("cangjie".equals(id) && !CodeTable.installed(ctx, "cangjie5")) {
+            if (host != null) host.toast("仓颉码表未安装，设置 → 输入方式 里下载");
+            return;
+        }
+        if ("hand".equals(id) && !Hand.installed(ctx)) {
+            if (host != null) host.toast("手写模板未安装，设置 → 输入方式 里下载");
+            return;
+        }
+        Prefs.setMethod(ctx, id);
+        mode = id;
+        buf.setLength(0);
+        assocMode = false;
+        strokes.clear();
+        handCands.clear();
+        cands.clear();
+        screen = S_KEYS;
+        refreshCands();
+        layoutPanel();
+        invalidate();
+    }
+
+    /** 语音输入：先看权限和识别服务，再起一次识别。 */
+    private void startVoice() {
+        if (!Voice.permitted(ctx)) {
+            if (host != null) host.toast("先在设置里给录音权限");
+            if (host != null) host.openSettings();
+            return;
+        }
+        if (!Voice.available(ctx)) {
+            if (host != null) host.toast("系统没有语音识别服务");
+            return;
+        }
+        if (host != null) host.toast("说话…");
+        Voice.start(ctx, Prefs.voiceLang(ctx), new Voice.Cb() {
+            public void onText(final String s) {
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (host != null) host.commit(s);
+                        refreshCands();
+                        invalidate();
+                    }
+                });
+            }
+
+            public void onError(final String m) {
+                ui.post(new Runnable() {
+                    public void run() {
+                        if (host != null) host.toast(m);
+                    }
+                });
+            }
+        });
+    }
+
     private void toggleLang() {
+        if (screen == S_METHOD) {
+            screen = S_KEYS;
+            layoutPanel();
+            invalidate();
+            return;
+        }
         if ("zh".equals(pack.id)) {
             Prefs.setLang(ctx, "en");
         } else {

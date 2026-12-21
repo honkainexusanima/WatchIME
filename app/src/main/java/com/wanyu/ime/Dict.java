@@ -656,6 +656,53 @@ public final class Dict {
         }
     }
 
+
+    /** 九键：数字串按 T9 字母组分桶，逐字比对拼音，按词频取前几条。 */
+    public List<String> queryT9(String digits, boolean rareOn) {
+        ArrayList<String> out = new ArrayList<String>(48);
+        if (!ready || digits == null) return out;
+        int n = digits.length();
+        if (n == 0) return out;
+        int[] want = new int[n];
+        for (int i = 0; i < n; i++) {
+            char ch = digits.charAt(i);
+            if (ch < '2' || ch > '9') return out;
+            want[i] = ch - '2';
+        }
+        int limit = 48;
+        int[] idx = new int[limit];
+        int cnt = 0;
+        for (int i = 0; i < py.length; i++) {
+            String p = py[i];
+            if (p.length() < n) continue;
+            if (rare[i] && !rareOn) continue;
+            boolean ok = true;
+            for (int k = 0; k < n; k++) {
+                if (group(p.charAt(k)) != want[k]) {
+                    ok = false;
+                    break;
+                }
+            }
+            if (!ok) continue;
+            if (cnt >= limit && freq[i] <= freq[idx[cnt - 1]]) continue;
+            cnt = topInsert(idx, cnt, i);
+        }
+        for (int i = 0; i < cnt; i++) out.add(word[idx[i]]);
+        return out;
+    }
+
+    private static int group(char c) {
+        if (c >= 'a' && c <= 'c') return 0;
+        if (c >= 'd' && c <= 'f') return 1;
+        if (c >= 'g' && c <= 'i') return 2;
+        if (c >= 'j' && c <= 'l') return 3;
+        if (c >= 'm' && c <= 'o') return 4;
+        if (c >= 'p' && c <= 's') return 5;
+        if (c >= 't' && c <= 'v') return 6;
+        if (c >= 'w' && c <= 'z') return 7;
+        return -1;
+    }
+
     /** 把 i 按词频降序插进定长下标数组，满了就丢掉词频更低的。 */
     private int topInsert(int[] arr, int n, int i) {
         if (n >= arr.length && freq[i] <= freq[arr[n - 1]]) return n;

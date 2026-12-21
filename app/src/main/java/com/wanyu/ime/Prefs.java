@@ -139,5 +139,24 @@ public final class Prefs {
         sp(c).edit().putString(key, v).apply();
     }
 
+
+    /** 中文输入方式：py26 全键盘拼音、t9 九键拼音、wubi 五笔、cangjie 仓颉、hand 手写。 */
+    public static String method(Context c) {
+        return sp(c).getString("method", "py26");
+    }
+
+    public static void setMethod(Context c, String v) {
+        sp(c).edit().putString("method", v).apply();
+    }
+
+    /** 语音识别语言，BCP-47，如 zh-CN / en-US / ja-JP。 */
+    public static String voiceLang(Context c) {
+        return sp(c).getString("vlang", "zh-CN");
+    }
+
+    public static void setVoiceLang(Context c, String v) {
+        sp(c).edit().putString("vlang", v).apply();
+    }
+
     private Prefs() {}
 }

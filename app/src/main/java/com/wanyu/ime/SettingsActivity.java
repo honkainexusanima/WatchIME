@@ -59,7 +59,8 @@ public class SettingsActivity extends Activity {
             P_CORRECT = "correct", P_FONT = "font", P_FONTDOWN = "fontdown", P_DICT = "dict",
             P_USERWORDS = "userwords", P_CLIP = "clip", P_EMOJI = "emoji", P_ADV = "advanced",
             P_DIAG = "diag", P_UPDATE = "update", P_ABOUT = "about", P_DL = "dl",
-            P_DICTGROUP = "dictgroup", P_MYPACKS = "mypacks", P_PACK = "pack";
+            P_DICTGROUP = "dictgroup", P_MYPACKS = "mypacks", P_PACK = "pack",
+            P_METHOD = "method";
     private String page = "";
     private final ArrayList<String> stack = new ArrayList<String>();
     private String dlTitle = "";
@@ -188,6 +189,7 @@ public class SettingsActivity extends Activity {
         if (P_ABOUT.equals(p)) return "关于";
         if (P_DL.equals(p)) return dlTitle;
         if (P_DICTGROUP.equals(p)) return catTitle;
+        if (P_METHOD.equals(p)) return "输入方式";
         if (P_MYPACKS.equals(p)) return "已下载词库";
         if (P_PACK.equals(p)) return "词库详情";
         return "设置";
@@ -289,6 +291,12 @@ public class SettingsActivity extends Activity {
                         openPage(P_DICT);
                     }
                 });
+        row(g2, IconView.ADV, "输入方式", methodLabel(),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        openPage(P_METHOD);
+                    }
+                });
         row(g2, IconView.CLIP, "剪贴板",
                 "最多 " + Prefs.clipMax(this) + " 条，自动保存"
                         + (Prefs.autoClip(this) ? " 开" : " 关"),
@@ -338,6 +346,7 @@ public class SettingsActivity extends Activity {
         else if (P_DICTGROUP.equals(page)) pageDictGroup();
         else if (P_MYPACKS.equals(page)) pageMyPacks();
         else if (P_PACK.equals(page)) pagePack();
+        else if (P_METHOD.equals(page)) pageMethod();
     }
 
     private void sectionLabel(String text) {
@@ -363,6 +372,132 @@ public class SettingsActivity extends Activity {
     }
 
     // ---------------- 二级页内容 ----------------
+
+
+    private String methodLabel() {
+        String m = Prefs.method(this);
+        String n = "全键盘拼音";
+        if ("t9".equals(m)) n = "九键拼音";
+        else if ("wubi".equals(m)) n = "五笔";
+        else if ("cangjie".equals(m)) n = "仓颉";
+        else if ("hand".equals(m)) n = "手写";
+        return n + " · 语音 " + Prefs.voiceLang(this);
+    }
+
+    private static final String[] VOICE_LANGS = {"zh-CN", "zh-TW", "yue-Hant-HK", "en-US", "en-GB",
+            "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES", "ru-RU"};
+
+    private void pageMethod() {
+        final String cur = Prefs.method(this);
+        sectionLabel("中文输入方式");
+        LinearLayout g = group();
+        String[] ids = {"py26", "t9", "wubi", "cangjie", "hand"};
+        String[] names = {"全键盘拼音", "九键拼音", "五笔", "仓颉", "手写"};
+        String[] subs = {"26 键，支持整句连打、混拼", "数字键带字母，适合小屏",
+                "需要下载五笔86 码表", "需要下载仓颉五代码表", "需要下载手写模板"};
+        for (int i = 0; i < ids.length; i++) {
+            final String id = ids[i];
+            boolean installed = "py26".equals(id) || "t9".equals(id)
+                    || ("wubi".equals(id) && CodeTable.installed(this, "wubi86"))
+                    || ("cangjie".equals(id) && CodeTable.installed(this, "cangjie5"))
+                    || ("hand".equals(id) && Hand.installed(this));
+            String sub = installed ? subs[i] : subs[i] + "（未下载）";
+            rowMarked(g, IconView.LANG, names[i], sub, id.equals(cur), new View.OnClickListener() {
+                public void onClick(View v) {
+                    if ("wubi".equals(id) && !CodeTable.installed(SettingsActivity.this, "wubi86")) {
+                        Toast.makeText(SettingsActivity.this, "先在下面下载五笔码表", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if ("cangjie".equals(id) && !CodeTable.installed(SettingsActivity.this, "cangjie5")) {
+                        Toast.makeText(SettingsActivity.this, "先在下面下载仓颉码表", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    if ("hand".equals(id) && !Hand.installed(SettingsActivity.this)) {
+                        Toast.makeText(SettingsActivity.this, "先在下面下载手写模板", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    Prefs.setMethod(SettingsActivity.this, id);
+                    refreshRows();
+                }
+            });
+        }
+        list.addView(g);
+
+        sectionLabel("语音");
+        LinearLayout g2 = group();
+        row(g2, IconView.EMOJI, "语音语言", Prefs.voiceLang(this), new View.OnClickListener() {
+            public void onClick(View v) {
+                new AlertDialog.Builder(SettingsActivity.this)
+                        .setTitle("语音识别语言")
+                        .setItems(VOICE_LANGS, new DialogInterface.OnClickListener() {
+                            public void onClick(DialogInterface d, int which) {
+                                Prefs.setVoiceLang(SettingsActivity.this, VOICE_LANGS[which]);
+                                refreshRows();
+                            }
+                        }).show();
+            }
+        });
+        boolean perm = checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+        row(g2, IconView.CHECK, "录音权限", perm ? "已授予" : "未授予，语音输入用不了",
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        requestPermissions(new String[]{android.Manifest.permission.RECORD_AUDIO}, 200);
+                    }
+                });
+        row(g2, IconView.ADV, "语音服务", Voice.available(this) ? "系统识别服务可用" : "系统里没有识别服务",
+                null);
+        list.addView(g2);
+
+        sectionLabel("下载");
+        LinearLayout g3 = group();
+        row(g3, IconView.DOWN, "五笔86 码表", packState("codes/wubi86.pack.gz", "约 554KB"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        downloadCodes();
+                    }
+                });
+        row(g3, IconView.DOWN, "仓颉五代码表", packState("codes/cangjie5.pack.gz", "约 162KB"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        downloadCodes();
+                    }
+                });
+        row(g3, IconView.DOWN, "手写模板", packState("codes/hand.pack.gz", "约 867KB，9574 字"),
+                new View.OnClickListener() {
+                    public void onClick(View v) {
+                        downloadCodes();
+                    }
+                });
+        list.addView(g3);
+    }
+
+    private String packState(String key, String size) {
+        int ver = Prefs.packVer(this, key);
+        File f = new File(getFilesDir(), key);
+        if (f.exists()) return "已安装" + (ver > 0 ? " v" + ver : "") + " · " + size;
+        return size;
+    }
+
+    private void downloadCodes() {
+        downloadList("codes/", "输入方式包", new IndexCb() {
+            public void onList(ArrayList<DlItem> items) {
+                showDownloadChooser("下载输入方式", items, new DownloadAction() {
+                    public void onPick(final DlItem it) {
+                        final File dst = new File(CodeTable.dir(SettingsActivity.this), it.file);
+                        downloadWithProgress(it, dst, new Runnable() {
+                            public void run() {
+                                CodeTable.drop(it.file.replace(".pack.gz", ""));
+                                Hand.drop();
+                                Toast.makeText(SettingsActivity.this, "已安装 " + it.name, Toast.LENGTH_SHORT).show();
+                                refreshRows();
+                            }
+                        });
+                    }
+                });
+            }
+        });
+    }
 
     private void pageLang() {
         ArrayList<LangPack> packs = LangPack.installed(this);
@@ -2360,6 +2495,7 @@ public class SettingsActivity extends Activity {
         if ("packs/".equals(path)) return App.CDN_PACKS;
         if ("themes/".equals(path)) return App.CDN_THEMES;
         if ("langs/".equals(path)) return App.CDN_LANGS;
+        if ("codes/".equals(path)) return App.CDN_CODES;
         return null;
     }
 
