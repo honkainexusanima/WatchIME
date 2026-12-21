@@ -41,6 +41,11 @@ public final class Dict {
     private int[] freq = new int[0];
     private boolean[] rare = new boolean[0];
 
+    private String[] initKey = new String[0];
+    private int[] initIdx = new int[0];
+    private final HashMap<Character, ArrayList<String>> initChars = new HashMap<Character, ArrayList<String>>();
+    private final HashMap<Integer, Integer> charFreq = new HashMap<Integer, Integer>();
+
     private final HashSet<String> syllables = new HashSet<String>();
     private final HashMap<Character, int[]> byFirst = new HashMap<Character, int[]>();
     private final HashMap<Integer, String> charPy = new HashMap<Integer, String>();
@@ -193,8 +198,106 @@ public final class Dict {
         }
         tmp.clear();
 
+        buildInitials();
         loadTrad();
         Log.i(TAG, "dict ready " + n + " in " + (System.currentTimeMillis() - t0) + "ms");
+    }
+
+    private static final class InitRow {
+        final String k;
+        final int f;
+        final int i;
+
+        InitRow(String k, int f, int i) {
+            this.k = k;
+            this.f = f;
+            this.i = i;
+        }
+    }
+
+    /** 简拼索引：每个字取拼音首字母，支持 nh → 你好、nhm → 你好吗。 */
+    private void buildInitials() {
+        HashMap<Character, ArrayList<Integer>> byInit = new HashMap<Character, ArrayList<Integer>>();
+        ArrayList<InitRow> irows = new ArrayList<InitRow>(60000);
+        for (int i = 0; i < word.length; i++) {
+            String w = word[i];
+            int cps = w.codePointCount(0, w.length());
+            if (cps == 1) {
+                charFreq.put(Integer.valueOf(w.codePointAt(0)), Integer.valueOf(freq[i]));
+                char c0 = py[i].charAt(0);
+                ArrayList<Integer> l = byInit.get(c0);
+                if (l == null) {
+                    l = new ArrayList<Integer>(32);
+                    byInit.put(c0, l);
+                }
+                if (l.size() < 400) l.add(i);
+                continue;
+            }
+            if (freq[i] < 80 || cps > 8) continue;
+            StringBuilder sb = new StringBuilder(8);
+            boolean ok = true;
+            for (int o = 0; o < w.length(); ) {
+                int cp = w.codePointAt(o);
+                o += Character.charCount(cp);
+                String s = charPy.get(cp);
+                if (s == null || s.length() == 0) {
+                    ok = false;
+                    break;
+                }
+                sb.append(s.charAt(0));
+            }
+            if (!ok) continue;
+            irows.add(new InitRow(sb.toString(), freq[i], i));
+        }
+        Collections.sort(irows, new Comparator<InitRow>() {
+            public int compare(InitRow a, InitRow b) {
+                int c = a.k.compareTo(b.k);
+                if (c != 0) return c;
+                if (a.f != b.f) return a.f > b.f ? -1 : 1;
+                return a.i - b.i;
+            }
+        });
+        initKey = new String[irows.size()];
+        initIdx = new int[irows.size()];
+        for (int i = 0; i < irows.size(); i++) {
+            initKey[i] = irows.get(i).k;
+            initIdx[i] = irows.get(i).i;
+        }
+        for (HashMap.Entry<Character, ArrayList<Integer>> e : byInit.entrySet()) {
+            final ArrayList<Integer> l = e.getValue();
+            Collections.sort(l, new Comparator<Integer>() {
+                public int compare(Integer a, Integer b) {
+                    return freq[b] - freq[a];
+                }
+            });
+            ArrayList<String> chars = new ArrayList<String>(18);
+            for (int i = 0; i < l.size() && chars.size() < 18; i++) {
+                String w = word[l.get(i)];
+                if (!chars.contains(w)) chars.add(w);
+            }
+            initChars.put(e.getKey(), chars);
+        }
+    }
+
+    private int initLower(String key) {
+        int lo = 0, hi = initKey.length;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (initKey[mid].compareTo(key) < 0) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
+
+    /** 逐字首字母组合：nhm → 你好吗。 */
+    private String composeInitials(String input) {
+        StringBuilder sb = new StringBuilder(input.length());
+        for (int i = 0; i < input.length(); i++) {
+            ArrayList<String> c = initChars.get(Character.valueOf(input.charAt(i)));
+            if (c == null || c.isEmpty()) return null;
+            sb.append(c.get(0));
+        }
+        return sb.length() > 0 ? sb.toString() : null;
     }
 
     private void readIdx(BufferedReader br, ArrayList<Row> out) throws Exception {
@@ -277,6 +380,8 @@ public final class Dict {
             if (out.size() >= 8) break;
         }
 
+        boolean hasExact = false;
+
         // 同音整词优先，其次前缀词，最后生僻字
         int lo = lowerBound(input);
         ArrayList<Integer> exact = new ArrayList<Integer>(64);
@@ -302,6 +407,7 @@ public final class Dict {
         java.util.Collections.sort(exact, byFreq);
         java.util.Collections.sort(pref, byFreq);
         int commonCap = rareOn ? 68 : 80;
+        hasExact = exact.size() > 0;
         for (int i = 0; i < exact.size() && out.size() < commonCap; i++) {
             String w = word[exact.get(i)];
             if (!out.contains(w)) out.add(w);
@@ -310,64 +416,143 @@ public final class Dict {
             String w = word[pref.get(i)];
             if (!out.contains(w)) out.add(w);
         }
+        // 简拼：nh → 你好；无候选时逐字首字母组合 nhm → 你好吗
+        if (input.length() >= 2 && out.size() < 64) {
+            int l2 = initLower(input);
+            for (int i = l2; i < initKey.length && out.size() < 70; i++) {
+                if (!initKey[i].startsWith(input)) break;
+                String w = word[initIdx[i]];
+                if (!out.contains(w)) out.add(w);
+            }
+            if (out.isEmpty()) {
+                String comp = composeInitials(input);
+                if (comp != null && !out.contains(comp)) out.add(comp);
+            }
+        }
         for (int i = 0; i < rareIdx.size() && i < 12 && out.size() < 80; i++) {
             String w = word[rareIdx.get(i)];
             if (!out.contains(w)) out.add(w);
         }
 
-        // 组合切分：仅在没有词库候选时兜底
-        if (out.isEmpty()) {
+        // 多词连打：候选很少时按音节/整词切分组合
+        if (!hasExact && input.length() >= 4 && out.size() < 24) {
             combine(input, out, rareOn);
         }
         if (out.size() > 80) return new ArrayList<String>(out.subList(0, 80));
         return out;
     }
 
+    private static final class Cand {
+        final String t;
+        final int f;
+
+        Cand(String t, int f) {
+            this.t = t;
+            this.f = f;
+        }
+    }
+
+    /** 一段拼音可选的候选：整词优先，其次单字，按词频排序。 */
+    private ArrayList<Cand> segCands(String s, boolean rareOn, int max) {
+        ArrayList<Cand> r = new ArrayList<Cand>(8);
+        int lo = lowerBound(s);
+        for (int i = lo; i < py.length && r.size() < max; i++) {
+            if (!py[i].equals(s)) break;
+            if (rare[i] || freq[i] <= 0) continue;
+            r.add(new Cand(word[i], freq[i]));
+        }
+        if (r.size() < 2) {
+            ArrayList<String> chars = singleChars(s, rareOn, max);
+            int lo2 = lowerBound(s);
+            for (int k = 0; k < chars.size(); k++) {
+                for (int i = lo2; i < py.length; i++) {
+                    if (!py[i].equals(s)) break;
+                    if (!word[i].equals(chars.get(k))) continue;
+                    r.add(new Cand(word[i], freq[i]));
+                    break;
+                }
+            }
+        }
+        Collections.sort(r, new java.util.Comparator<Cand>() {
+            public int compare(Cand a, Cand b) {
+                return b.f - a.f;
+            }
+        });
+        return r;
+    }
+
+    /** 多词连打：按音节/整词切分组合，woxihuanni → 我喜欢你。 */
     private void combine(String input, ArrayList<String> out, boolean rareOn) {
         int n = input.length();
-        int[] best = new int[n + 1];
+        final double NEG = -1e18;
+        final double wordCost = 11.5;
+        final double charCost = 13.0;
+        double[] sc = new double[n + 1];
         int[] cut = new int[n + 1];
-        for (int i = 0; i <= n; i++) {
-            best[i] = 99;
-            cut[i] = 0;
-        }
-        best[n] = 0;
+        for (int i = 0; i <= n; i++) sc[i] = NEG;
+        sc[n] = 0;
         for (int i = n - 1; i >= 0; i--) {
-            for (int l = 1; l <= 6 && i + l <= n; l++) {
-                String s = input.substring(i, i + l);
-                if (!syllables.contains(s)) continue;
-                if (best[i + l] + 1 < best[i]) {
-                    best[i] = best[i + l] + 1;
+            for (int l = 1; l <= 8 && i + l <= n; l++) {
+                if (sc[i + l] == NEG) continue;
+                ArrayList<Cand> cs = segCands(input.substring(i, i + l), rareOn, 3);
+                if (cs.isEmpty()) continue;
+                Cand c = cs.get(0);
+                double cost = c.t.codePointCount(0, c.t.length()) >= 2 ? wordCost : charCost;
+                double v = Math.log(c.f + 1) - cost + sc[i + l];
+                if (v > sc[i]) {
+                    sc[i] = v;
                     cut[i] = l;
                 }
             }
         }
-        if (best[0] >= 99) return;
-        ArrayList<ArrayList<String>> groups = new ArrayList<ArrayList<String>>();
+        if (sc[0] == NEG) return;
+        ArrayList<ArrayList<Cand>> groups = new ArrayList<ArrayList<Cand>>();
         int p = 0;
         while (p < n) {
             int l = cut[p];
             if (l <= 0) return;
-            groups.add(singleChars(input.substring(p, p + l), rareOn, 3));
+            ArrayList<Cand> cs = segCands(input.substring(p, p + l), rareOn, 3);
+            if (cs.isEmpty()) return;
+            groups.add(cs);
             p += l;
         }
-        if (groups.isEmpty()) return;
-        // 组合前若干项
-        ArrayList<String> built = new ArrayList<String>();
-        built.add("");
-        for (int g = 0; g < groups.size() && built.size() < 24; g++) {
-            ArrayList<String> next = new ArrayList<String>();
-            ArrayList<String> chs = groups.get(g);
-            for (int i = 0; i < built.size() && next.size() < 24; i++) {
-                for (int j = 0; j < chs.size() && next.size() < 24; j++) {
-                    next.add(built.get(i) + chs.get(j));
+        if (groups.isEmpty() || groups.size() > 10) return;
+        ArrayList<String> texts = new ArrayList<String>(6);
+        ArrayList<Double> scores = new ArrayList<Double>(6);
+        texts.add("");
+        scores.add(0.0);
+        for (int g = 0; g < groups.size(); g++) {
+            ArrayList<String> nt = new ArrayList<String>(18);
+            ArrayList<Double> ns = new ArrayList<Double>(18);
+            ArrayList<Cand> cs = groups.get(g);
+            for (int i = 0; i < texts.size(); i++) {
+                for (int j = 0; j < cs.size() && j < 3; j++) {
+                    nt.add(texts.get(i) + cs.get(j).t);
+                    ns.add(scores.get(i) + Math.log(cs.get(j).f + 1));
                 }
             }
-            built = next;
+            Integer[] order = new Integer[nt.size()];
+            for (int i = 0; i < order.length; i++) order[i] = i;
+            final ArrayList<Double> fs = ns;
+            java.util.Arrays.sort(order, new java.util.Comparator<Integer>() {
+                public int compare(Integer a, Integer b) {
+                    return fs.get(b).compareTo(fs.get(a));
+                }
+            });
+            texts.clear();
+            scores.clear();
+            for (int i = 0; i < order.length && texts.size() < 6; i++) {
+                String t = nt.get(order[i]);
+                if (texts.contains(t)) continue;
+                texts.add(t);
+                scores.add(ns.get(order[i]));
+            }
         }
-        for (int i = 0; i < built.size() && out.size() < 60; i++) {
-            String s = built.get(i);
-            if (s.length() > 0 && !out.contains(s)) out.add(s);
+        int ins = 0;
+        for (int i = 0; i < texts.size() && i < 6; i++) {
+            String t = texts.get(i);
+            if (t.length() == 0 || out.contains(t)) continue;
+            out.add(ins++, t);
         }
     }
 

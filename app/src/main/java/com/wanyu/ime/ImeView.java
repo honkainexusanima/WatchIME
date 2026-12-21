@@ -386,7 +386,7 @@ public class ImeView extends View {
             int idx = base + i;
             if (idx >= list.size()) break;
             int cx = i % cols, cy = i / cols;
-            addZone("emojiitem", String.valueOf(list.get(idx)), cx * cw, y + cy * chh, cw, chh);
+            addZone("emojiitem", emoji.emoji(list.get(idx)), cx * cw, y + cy * chh, cw, chh);
         }
         float fy = H - funcH;
         float fw = W / 7f;
@@ -1530,7 +1530,7 @@ public class ImeView extends View {
             return;
         }
         if (buf.length() > 0) {
-            commitCand(0);
+            commitRaw();
             return;
         }
         if (assocMode && cands.size() > 0) {
@@ -1542,8 +1542,24 @@ public class ImeView extends View {
         refreshCands();
     }
 
+    /** 空格/回车时的兜底上屏：中文取首选候选，英文保留手打原文。 */
+    private void commitRaw() {
+        if (buf.length() == 0) return;
+        if ("en".equals(pack.id)) {
+            if (host != null) host.commit(buf.toString());
+            buf.setLength(0);
+            if (host != null) host.commit(" ");
+            prevWord = "";
+            assocMode = false;
+            refreshCands();
+            invalidate();
+            return;
+        }
+        if (cands.size() > 0) commitCand(0);
+    }
+
     private void doEnter() {
-        if (buf.length() > 0) commitCand(0);
+        if (buf.length() > 0) commitRaw();
         if (host != null) host.enter();
         prevWord = "";
         assocMode = false;
