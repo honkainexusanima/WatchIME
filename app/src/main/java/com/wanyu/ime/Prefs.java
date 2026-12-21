@@ -158,6 +158,18 @@ public final class Prefs {
         sp(c).edit().putString("vlang", v).apply();
     }
 
+    /** 键盘底色不透明度，40–100，默认 100（不透出后面的界面）。 */
+    public static int bgAlpha(Context c) {
+        int v = sp(c).getInt("bgalpha", 100);
+        if (v < 40) v = 40;
+        if (v > 100) v = 100;
+        return v;
+    }
+
+    public static void setBgAlpha(Context c, int v) {
+        sp(c).edit().putInt("bgalpha", v).apply();
+    }
+
     /** 悬浮键盘：键盘板离开屏幕底边，可上下拖动。 */
     public static boolean floatOn(Context c) {
         return sp(c).getBoolean("flt", false);

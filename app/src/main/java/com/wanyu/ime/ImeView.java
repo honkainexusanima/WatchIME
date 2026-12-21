@@ -641,13 +641,26 @@ public class ImeView extends View {
     private void drawBackground(Canvas c) {
         float r = dp(10);
         RectF b = new RectF(0, 0, W, H + r);
-        if (bgShader == null) {
-            bgShader = new LinearGradient(0, 0, 0, H, th.bg1, th.bg2, Shader.TileMode.CLAMP);
-        }
-        p.setShader(bgShader);
-        p.setStyle(Paint.Style.FILL);
-        c.drawRoundRect(b, r, r, p);
+        // 先铺一层不透明底，再叠主题渐变：主题色带 6% 透明，单靠渐变会漏出后面的界面
+        int a = Math.round(255f * Prefs.bgAlpha(ctx) / 100f);
         p.setShader(null);
+        p.setStyle(Paint.Style.FILL);
+        p.setColor((th.bg2 & 0x00FFFFFF) | (a << 24));
+        c.drawRoundRect(b, r, r, p);
+        if (bgShader == null) {
+            try {
+                bgShader = new LinearGradient(0, 0, 0, Math.max(H, 1f), th.bg1, th.bg2,
+                        Shader.TileMode.CLAMP);
+            } catch (Exception e) {
+                bgShader = null;
+            }
+        }
+        if (bgShader != null) {
+            p.setShader(bgShader);
+            p.setStyle(Paint.Style.FILL);
+            c.drawRoundRect(b, r, r, p);
+            p.setShader(null);
+        }
         p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(dp(0.7f));
         p.setColor(th.stroke);

@@ -559,6 +559,12 @@ public class SettingsActivity extends Activity {
                         Prefs.setScale(SettingsActivity.this, v / 100f);
                     }
                 });
+        sliderRow(g, IconView.TUNE, "背景不透明", 40, 100, Prefs.bgAlpha(this), "%",
+                new NumSink() {
+                    public void set(int v) {
+                        Prefs.setBgAlpha(SettingsActivity.this, v);
+                    }
+                });
         sliderRow(g, IconView.TUNE, "键盘高度", 70, 130, Math.round(Prefs.heightScale(this) * 100), "%",
                 new NumSink() {
                     public void set(int v) {
